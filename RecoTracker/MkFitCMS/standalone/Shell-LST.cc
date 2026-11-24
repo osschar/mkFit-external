@@ -22,6 +22,7 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/AnRun.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceDigest.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceCompare.h"
 #endif
 
 #include "TROOT.h"
@@ -34,6 +35,7 @@
 #include <atomic>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <mutex>
 
 namespace mkfit {
@@ -787,7 +789,7 @@ namespace mkfit {
       ic.m_steering_params[r].m_fwd_search_pickup = saved[r];
   }
 
-  void Shell::ProcessEventStd(EvCtx &ctx) {
+  void Shell::ProcessEventStd(EvCtx &ctx, SeedSelect_e seed_select) {
     printf("\n##### BEG Event %d ##### standard forward search\n\n", ctx.ev->evtID());
 
     // Sim-truth cleanup, as in the Hlt path. The trace's mc_match comes off
@@ -800,7 +802,7 @@ namespace mkfit {
     ctx.ev->tr_truth_masked = m_trace_truth_mode != 0;
 #endif
 
-    ProcessEvent(ctx, SS_UseAll);
+    ProcessEvent(ctx, seed_select);
 
 #ifdef MKFIT_TRACE
     // The truth after the search (SetTraceTruthMode(2)), while the current seeds
@@ -1245,6 +1247,70 @@ namespace mkfit {
     run_trace_file_analyses(ar);
 
     export_AnRun(ar);
+  }
+
+  void Shell::TraceCompareFile(const char *fname, int file_event, const char *prefix, int n_detail, int seed_mode) {
+    int ev_first, ev_last;
+    resolve_event_range(1, ev_first, ev_last);
+    printf("\n######### Shell::TraceCompareFile() -- event %d of the sample against traced event %d of %s, seed mode %d\n\n",
+           ev_first, file_event, fname, seed_mode);
+
+    // A: the traced event of the file, as TraceReadFile() leaves it.
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    if (file_event < 0 || file_event >= (int) fevs.size())
+      throw std::runtime_error("Shell::TraceCompareFile: no traced event " + std::to_string(file_event) + " in " + fname);
+    std::vector<std::unique_ptr<Event>> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
+    const TraceFileLoadInfo li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
+    std::vector<TraceFileExtras> extras;
+    trace_file_load_extras(fname, fevs, extras);
+    printf("Shell::TraceCompareFile: %d traced events, %lld records loaded in %.2f s; comparing %s\n",
+           (int) fevs.size(), li.n_records, li.seconds, fevs[file_event].key_string().c_str());
+    for (int i = 0; i < (int) evs.size(); ++i)
+      if (i != file_event)
+        evs[i]->clear_trace();
+    Event &A = *evs[file_event];
+    trace_file_set_event(A, extras[file_event], Config::TrkInfo.n_layers());
+
+    // B: this Shell's event, traced as TraceWriteFile() traces it, its current seeds its own.
+    Event *B = nullptr;
+    if (seed_mode == 1) {
+      GoToEvent(ev_first);
+      const int n_bad = trace_compare_map_tracks_to_b(extras[file_event].seeds, *m_ctx.ev, m_ctx.seeds);
+      printf("Shell::TraceCompareFile: %d seeds from the file, %d with a hit this event lacks\n",
+             (int) m_ctx.seeds.size(), n_bad);
+      if (n_bad > 0)
+        throw std::runtime_error("Shell::TraceCompareFile: the file's seeds do not map onto this event's hits");
+      m_preset_seeds_cleaned = true;
+      ProcessEventStd(m_ctx, SS_PreSet);
+      m_preset_seeds_cleaned = false;
+      B = RelinquishEvent();
+    } else if (seed_mode == 2) {
+      // The sample's seeds, labelled by their index as cmsRun labels its seeds (MkFitSeedConverter), instead of
+      // by their sim track (writeMemoryFile). The duplicate cleaners skip pairs of tracks with equal labels.
+      GoToEvent(ev_first);
+      m_ctx.ev->relabelSeedTracksSequentially();
+      ProcessEventStd(m_ctx);
+      B = RelinquishEvent();
+    } else {
+      std::vector<const Event *> ev_vec;
+      collect_events_std(ev_first, ev_first, 1, ev_vec);
+      B = const_cast<Event *>(ev_vec.at(0));
+    }
+    B->setCurrentSeedTracks(B->trSeeds_);
+
+    TraceCompareOptions opt;
+    opt.prefix = prefix;
+    opt.a_name = "traced event " + fevs[file_event].key_string() + " of " + fname;
+    opt.b_name = "event " + std::to_string(ev_first) + " of " + m_in_file + ", traced here with " +
+                 (seed_mode == 1   ? "the file's cleaned seeds"
+                  : seed_mode == 2 ? "the sample's seeds, labelled by their index"
+                                   : "the sample's seeds");
+    opt.n_detail = n_detail;
+    trace_compare_same_event(A, extras[file_event], *B, opt);
+
+    delete B;
   }
 #endif
 

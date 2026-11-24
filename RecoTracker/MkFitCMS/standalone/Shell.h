@@ -231,7 +231,8 @@ namespace mkfit {
     // Motivation: pre-selection pulls are only the visible end. Kalman, chi2
     // and scoring are where a bad covariance actually costs tracks, and that
     // wants the outward direction as well as the inward one.
-    void ProcessEventStd(EvCtx &ctx);
+    // seed_select SS_PreSet: ctx.seeds as the caller left them (see m_preset_seeds_cleaned).
+    void ProcessEventStd(EvCtx &ctx, SeedSelect_e seed_select = SS_UseAll);
     void ProcessEventStd() { ProcessEventStd(m_ctx); }
 #ifdef MKFIT_TRACE
     void TraceFwdSearch(int Nevents = -1, const char *prefix = "mkfit-fwd", int n_thr = 1);
@@ -268,6 +269,20 @@ namespace mkfit {
     // loaded file, so the two outputs compare.
     void TraceWriteFile(int Nevents, const char *fname, const char *digest_fname = nullptr,
                         const char *prefix = nullptr, int content_mask = -1, int n_thr = 1);
+    // TraceCompareFile() compares the first event of the configured range, traced as
+    // TraceWriteFile() traces it, with traced event file_event (0-based, in file
+    // order) of the trace file fname written by cmsRun, when the two are the same
+    // physics event (RdfTrace/TraceCompare.h): the hit map, the seeds, the search
+    // of each matched seed, the output tracks and the sim-track efficiency with
+    // this sample's truth. Output <prefix>-*.txt; the first n_detail diverging
+    // seed pairs in full in <prefix>-detail.txt.
+    // seed_mode 0: this event's own seeds (the sample's), cleaned here; 1: the traced
+    // event's cleaned seeds from the file, their hits mapped into this event's hit
+    // indices, searched in file order without cleaning, as cmsRun searched them;
+    // 2: as 0, the seeds labelled by their index (as cmsRun labels them) instead of
+    // by their sim track.
+    void TraceCompareFile(const char *fname, int file_event = 0, const char *prefix = "trace-compare",
+                          int n_detail = 10, int seed_mode = 0);
 
     // Where ProcessEventStd()'s trace gets its truth (TraceTruthSource in
     // MkFitCore's TraceStore.h): 0 from the Event while the hooks record (the
@@ -322,6 +337,11 @@ namespace mkfit {
     bool m_backward_search = true;
     bool m_bkw_search_v2p2 = false;
     bool m_remove_duplicates = Config::removeDuplicates;
+    // ProcessEvent() with SS_PreSet: the preset seeds are already cleaned and in the
+    // order the cleaner leaves them (a cmsRun job's, TraceCompareFile()): no seed
+    // cleaning, and the builder takes them as sorted, as run_OneIteration() does
+    // after cleaning.
+    bool m_preset_seeds_cleaned = false;
     int m_trace_truth_mode = 0;  // SetTraceTruthMode()
 
     using map_t = std::map<int, Track *>;
