@@ -77,14 +77,7 @@ namespace mkfit {
     beamSpot_ = {};
 
   #ifdef MKFIT_TRACE
-    trCandMetas_.clear();
-    trCandStages_.clear();
-    trCandStates_.clear();
-    trLayerSearches_.clear();
-    trHitMatches_.clear();
-    trKalmanUpdates_.clear();
-    trBkFitUpdates_.clear();
-    trCompPerf_ = {};
+    clear_trace();
     trSeeds_.clear();
     trSIFHforSeedByMeta_.clear();
     trSIFHforCandByMeta_.clear();
