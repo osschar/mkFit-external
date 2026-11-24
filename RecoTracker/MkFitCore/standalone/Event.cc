@@ -1074,7 +1074,7 @@ namespace mkfit {
 
 #ifdef MKFIT_TRACE
 
-  void Event::build_trace_maps_etc() {
+  void Event::build_trace_maps() {
     trChildrenByState_.clear();
     trRootCands_.clear();
     for (auto& c : trCandStates_) {
@@ -1082,9 +1082,6 @@ namespace mkfit {
           trChildrenByState_[c.parent_id].push_back(c.id);
         else
           trRootCands_.push_back(c.id);
-    }
-    for (auto &s : trLayerSearches_) {
-      trCandStates_[s.state_id].search_id = s.id;
     }
     trHitMatchesByState_.clear();
     for (auto& h : trHitMatches_) {
@@ -1097,6 +1094,13 @@ namespace mkfit {
     trBkFitUpdatesByState_.clear();
     for (auto& b : trBkFitUpdates_) {
       trBkFitUpdatesByState_[b.state_id_in].push_back(b.id);
+    }
+  }
+
+  void Event::build_trace_maps_etc() {
+    build_trace_maps();
+    for (auto &s : trLayerSearches_) {
+      trCandStates_[s.state_id].search_id = s.id;
     }
 
     int msize = trCandMetas_.size();

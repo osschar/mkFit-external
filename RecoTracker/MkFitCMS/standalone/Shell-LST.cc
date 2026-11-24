@@ -21,6 +21,7 @@
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/AnRun.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceDigest.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
 #endif
 
 #include "TROOT.h"
@@ -997,6 +998,149 @@ namespace mkfit {
 
     ar->DrawCanvasGroups();
     ar->WriteCanvasGroupsToFile();
+
+    export_AnRun(ar);
+  }
+
+  //===========================================================================
+  // Trace files (RdfTrace/TraceFile.h): the layout of CMSSW's MkFitFWFF/Trace.
+  //===========================================================================
+
+  namespace {
+    // The analyses of TraceReadFile() and TraceWriteFile(): the event-based ones
+    // with parts that read the trace records alone.
+    void run_trace_file_analyses(AnRun *ar) {
+      ar->RunBasicSeedCandCheck();
+      ar->RunSimTrackEfficiency();
+      ar->Run_Stage2_RootState_QualityCheck();
+      ar->Run_Stage2_RootState_Covariance_Check();
+
+      ar->DrawCanvasGroups();
+      ar->WriteCanvasGroupsToFile();
+    }
+  }
+
+  void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix) {
+    printf("\n######### Shell::TraceReadFile() -- %s\n\n", fname);
+
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    std::vector<Event *> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(new Event(i + 1, Config::TrkInfo.n_layers()));
+    TraceFileLoadInfo li;
+    try {
+      li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i]; });
+    } catch (...) {
+      for (Event *ev : evs)
+        delete ev;
+      throw;
+    }
+    printf("Shell::TraceReadFile: %d events, %lld records in %.2f s; %lld records not at the index of their id\n",
+           (int) fevs.size(), li.n_records, li.seconds, li.n_id_misplaced);
+
+    if (digest_fname) {
+      FILE *f = fopen(digest_fname, "w");
+      if (f == nullptr)
+        throw std::runtime_error(std::string("Shell::TraceReadFile: can not open ") + digest_fname);
+      fprintf(f, "# %s: %d traced events, loaded\n", fname, (int) fevs.size());
+      for (int i = 0; i < (int) evs.size(); ++i)
+        trace_digest::print_mkfittrace(f, *evs[i], fevs[i].key_string().c_str());
+      fclose(f);
+    }
+
+    if (evs.empty()) {
+      printf("Shell::TraceReadFile: no traced events in %s, nothing to analyse.\n", fname);
+      return;
+    }
+
+    // The index maps only: the records stay as loaded, and there is no truth.
+    for (Event *ev : evs)
+      ev->build_trace_maps();
+
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetPrefix(prefix);
+    an_printf("### trace file %s, %d traced events, loaded in %.2f s\n", fname, (int) fevs.size(), li.seconds);
+    for (int i = 0; i < (int) fevs.size(); ++i) {
+      long long n = 0;
+      for (int k = 0; k < 7; ++k)
+        n += fevs[i].n_rec[k];
+      an_printf("### trace file event %d: %s seeds_in=%d seeds=%d tracks=%d records=%lld\n", i + 1,
+                fevs[i].key_string().c_str(), fevs[i].n_seeds_in, fevs[i].n_seeds, fevs[i].n_tracks, n);
+    }
+    std::vector<const Event *> ev_vec(evs.begin(), evs.end());
+    ar->SetupRdfEvent(ev_vec);
+
+    run_trace_file_analyses(ar);
+
+    export_AnRun(ar);
+  }
+
+  void Shell::TraceWriteFile(int Nevents, const char *fname, const char *digest_fname, const char *prefix,
+                             int content_mask, int n_thr) {
+    std::vector<const Event *> ev_vec;
+
+    int ev_first, ev_last;
+    resolve_event_range(Nevents, ev_first, ev_last);
+    if (n_thr < 0)
+      n_thr = Config::numThreadsEvents;
+    printf("\n######### Shell::TraceWriteFile() -- events [%d, %d], n_thr = %d, trace file %s.\n\n",
+           ev_first, ev_last, n_thr, fname ? fname : "(none)");
+
+    collect_events_std(ev_first, ev_last, n_thr, ev_vec);
+
+    FILE *df = nullptr;
+    if (digest_fname) {
+      df = fopen(digest_fname, "w");
+      if (df == nullptr)
+        throw std::runtime_error(std::string("Shell::TraceWriteFile: can not open ") + digest_fname);
+      fprintf(df, "# %d traced events, in memory\n", (int) ev_vec.size());
+    }
+    {
+      std::unique_ptr<TraceFileWriter> w;
+      if (fname)
+        w = std::make_unique<TraceFileWriter>(fname);
+      const auto t0 = std::chrono::steady_clock::now();
+      long long n_rec = 0;
+      for (const Event *ev : ev_vec) {
+        TraceFileEvent fe;
+        fe.run = 1;
+        fe.lumi = 1;
+        fe.event = ev->evtID();
+        fe.module = "mkFit";
+        fe.n_seeds_in = ev->seedTracks_.size();
+        fe.n_seeds = ev->trSeeds_.size();
+        fe.n_tracks = ev->candidateTracks_.size();
+        for (const Track &t : ev->candidateTracks_)
+          fe.out_labels.push_back(t.label());
+        if (w)
+          fe.pass = w->write(*ev, fe);
+        if (df)
+          trace_digest::print_mkfittrace(df, *ev, fe.key_string().c_str());
+        n_rec += ev->trCandMetas_.size() + ev->trCandStages_.size() + ev->trCandStates_.size() +
+                 ev->trLayerSearches_.size() + ev->trHitMatches_.size() + ev->trKalmanUpdates_.size() +
+                 ev->trBkFitUpdates_.size();
+      }
+      if (w)
+        w->close();
+      printf("Shell::TraceWriteFile: %d events, %lld records%s%s in %.2f s\n", (int) ev_vec.size(), n_rec,
+             fname ? " written into " : "", fname ? fname : "",
+             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    if (df)
+      fclose(df);
+
+    if (prefix == nullptr) {
+      for (const Event *ev : ev_vec)
+        delete ev;
+      return;
+    }
+
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetContentMask(content_mask);
+    ar->SetPrefix(prefix);
+    ar->SetupRdfEvent(ev_vec);
+
+    run_trace_file_analyses(ar);
 
     export_AnRun(ar);
   }

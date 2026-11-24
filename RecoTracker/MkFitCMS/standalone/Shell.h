@@ -240,6 +240,28 @@ namespace mkfit {
     // with a prefix.
     void TraceDigest(int Nevents = -1, const char *fname = "trace-digest.txt", const char *prefix = nullptr,
                      int n_thr = 1);
+
+    // ---- Trace files, in the layout of CMSSW's MkFitFWFF/Trace (RdfTrace/TraceFile.h).
+    //
+    // TraceReadFile() loads every traced event of the trace file fname, written
+    // by cmsRun's MkFitTraceWriter or by TraceWriteFile(), into an Event, in file
+    // order, with evtID 1, 2, ... (the file's keys go to the log). With
+    // digest_fname it writes the digest of the loaded records as MKFITTRACE lines,
+    // as mkFitTraceDigest prints them from the same file. Then AnRun:
+    // RunBasicSeedCandCheck(), RunSimTrackEfficiency(),
+    // Run_Stage2_RootState_QualityCheck(), Run_Stage2_RootState_Covariance_Check(),
+    // canvases to <prefix>.root, log to <prefix>.txt. What needs seed tracks or
+    // sim truth is skipped, as a trace file has neither; the log says what.
+    void TraceReadFile(const char *fname, const char *digest_fname = nullptr, const char *prefix = "mkfit-tracefile");
+    // TraceWriteFile() runs the traced search over the range as TraceDigest()
+    // does and writes the trace into the trace file fname (none if nullptr), with
+    // run 1, lumi 1, event = evtID and module "mkFit". digest_fname: the digest
+    // of the events in memory, as MKFITTRACE lines. With a prefix, the analyses of
+    // TraceReadFile() over the events in memory, using only the parts in
+    // content_mask (AnRun::Content_e): 0 makes AnRun see what it sees in the
+    // loaded file, so the two outputs compare.
+    void TraceWriteFile(int Nevents, const char *fname, const char *digest_fname = nullptr,
+                        const char *prefix = nullptr, int content_mask = -1, int n_thr = 1);
 #endif
 
     // Current default processing. N_events <= 0 means "use the configured
