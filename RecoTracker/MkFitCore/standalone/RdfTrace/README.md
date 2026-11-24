@@ -66,6 +66,7 @@ Probes that read these records event by event: `RecoTracker/MkFitCMS/standalone/
 |---|---|
 | `s.TraceFwdSearch(n_ev, prefix, n_thr)` | outward forward search on the iteration's seeds, then `AnRun`. The events stay reachable as `ar.m_ev_vec` |
 | `s.ProcessEventStd()` | one event, standard search, traced |
+| `s.TraceDigest(n_ev, fname, prefix, n_thr)` | as `TraceFwdSearch()`, and writes to `fname` a digest of each event's trace: per record vector its size and a hash of its contents (`TraceDigest.h`). Two builds traced the same events identically when the files are equal. `AnRun` runs only with a prefix |
 | `s.LoopNEventsHlt(n)`, `s.ProcessEventHlt()`, `s.RunLSTintoPix()` | inward search of LST T5 seeds into the pixels (`Shell-LST.cc`) |
 | `s.TraceVectorSource()`, `s.TraceEventSource()` | smoke tests of the two RDF sources |
 
