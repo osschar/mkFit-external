@@ -54,11 +54,38 @@ struct AnRun {
 
   // -----
 
+  // ----- What the events carry besides the trace records.
+  //
+  // AC_Seeds: trSeeds_, the seed tracks TrCandMeta::seed indexes.
+  // AC_Truth: sim truth -- simTracks_ and the per-meta sim info of
+  //           Event::build_trace_maps_etc() (trSIFHforSeedByMeta_,
+  //           trSIFHforCandByMeta_), which also set TrCandMeta::sim; the hooks
+  //           set TrHitMatch::mc_match from the same sim information.
+  // Events of the standalone carry both. Events loaded from a trace file
+  // (TraceFile.h) carry neither: cmsRun records no truth, and the file holds no
+  // seed tracks. An analysis skips what needs a missing part and says so in the
+  // log (Need()); the rest runs.
+
+  enum Content_e { AC_Seeds = 0x1, AC_Truth = 0x2, AC_All = AC_Seeds | AC_Truth };
+
+  static int ContentOf(const mkfit::Event &ev);
+
+  int m_content = AC_All;       // what every event carries; set by SetupRdfEvent()
+  int m_content_mask = AC_All;  // what the analyses may use of it
+
+  // Use only the parts in mask, e.g. 0 to analyse events of the standalone as
+  // if they were loaded from a trace file. Call before SetupRdfEvent().
+  void SetContentMask(int mask) { m_content_mask = mask & AC_All; }
+  bool Has(int c) const { return (m_content & m_content_mask & c) == c; }
+  // Has(c); when not, one line to the log naming what is skipped and the
+  // missing part.
+  bool Need(int c, const char *what) const;
+
   ANode m_rdf_event;
   std::vector<const mkfit::Event*> m_ev_vec;
   const mkfit::Event* get_event_ptr(int event_id) const;
 
-  // Swaps out ev_vec and owns it.
+  // Swaps out ev_vec and owns it. Sets m_content.
   void SetupRdfEvent(std::vector<const mkfit::Event*>& ev_vec);
 
   void RunBasicSeedCandCheck();
