@@ -295,6 +295,20 @@ namespace mkfit {
     // --geom name), and prints its md5, its stamp and whether it is the
     // geometry of this run. Returns false when the file has no such entry.
     bool TraceFileWriteGeometry(const char *fname, const char *out_bin, int i = 0);
+    // TraceHitOriginReport() loads the traced events of the trace file fname as
+    // TraceReadFile() does, changes their truth by the hit-origin rule before
+    // giving it to the Events (0: none; 1: a hit whose charge is mostly a
+    // secondary's has no sim track; 2: as 1, only such hits without any own
+    // charge; trace_file_apply_hit_origin_rule()), and
+    // writes the report of traced event file_event (0-based, in file order) into
+    // out_fname (RdfTrace/TraceHitOrigin.h). The file must have the hit origin
+    // (TruthHitOrigin). with_sample: the first event of the configured range of
+    // the Shell's data file is read as the same physics event, and the report
+    // compares its labels with the file's (the caller says it is the same
+    // event). With a prefix, AnRun's analyses of TraceReadFile() over the loaded
+    // events, the rule applied.
+    void TraceHitOriginReport(const char *fname, const char *out_fname, int rule = 0, int file_event = 0,
+                              bool with_sample = false, const char *prefix = nullptr);
 
     // Where ProcessEventStd()'s trace gets its truth (TraceTruthSource in
     // MkFitCore's TraceStore.h): 0 from the Event while the hooks record (the

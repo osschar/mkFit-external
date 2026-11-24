@@ -32,6 +32,11 @@
 //   n_phi_bins, dead_layer, dead_q_bin, dead_phi_bin, and geom_md5,
 //   geom_version) and Geometry (one entry per distinct geometry: md5, version,
 //   bin, the bytes of TrackerInfo::write_bin_file()).
+// - the origin of each hit's charge, when the writing job had it (cmsRun: the
+//   module MkFitTraceHitOrigin), keyed like the records, with passes of its
+//   own: TruthHitOrigin (one entry per layer: layer, n_hits, and per hit with
+//   simulated charge hit, sim, f_own, f_sec, f_pu, f_unm, cls, sec_pdg,
+//   sec_proc). CMSSW's TraceRNTupleWriter.h says what they mean.
 //
 // TraceFileWriter writes this layout from the standalone. trace_file_events()
 // and trace_file_load() read such a file back into TraceStores (in the
@@ -133,6 +138,27 @@ namespace mkfit {
     Hit make_hit(const LayerHits &lr, int k, bool is_pixel, int mc_hit_id = -1) const;
   };
 
+  // The origin of each hit's charge in one traced event: TruthHitOrigin. Per hit
+  // with simulated charge (a digi-sim link on its cluster), the fractions of its
+  // charge from a SimTrack's own particle (f_own), from secondaries that are not
+  // SimTracks (f_sec), from pileup (f_pu, not classified: the writing job had no
+  // pileup sim hits) and from signal links whose sim hit was not found (f_unm);
+  // the rest is noise. cls: the largest of own, secondary, unknown (pileup +
+  // unmatched).
+  struct TraceFileHitOrigin {
+    enum Class { kNone = 0, kOwn = 1, kSecondary = 2, kUnknown = 3 };
+    struct LayerHits {
+      int layer = -1;
+      int n_hits = 0;        // 1 + the largest index of a hit in the layer
+      std::vector<int> hit;  // indices of the hits with simulated charge
+      std::vector<int> sim;  // sim track (index into the truth's simTracks) with most signal charge, -1 none
+      std::vector<float> f_own, f_sec, f_pu, f_unm;
+      std::vector<std::uint8_t> cls;
+      std::vector<int> sec_pdg, sec_proc;  // the secondary sim hit with most charge in the hit, 0 none
+    };
+    std::vector<LayerHits> layers;
+  };
+
   // One entry of the Geometry RNTuple.
   struct TraceFileGeometry {
     std::string md5, version;
@@ -146,10 +172,12 @@ namespace mkfit {
     bool has_truth = false;   // TruthHits or SimTracks entries with this key
     bool has_hits = false;    // Hits entries with this key
     bool has_inputs = false;  // an Inputs entry with this key
+    bool has_hit_origin = false;  // TruthHitOrigin entries with this key
     TrackVec seeds;           // after cleaning: TrCandMeta::seed indexes them
     TrackVec tracks;          // mkFit's output
     TraceFileTruth truth;
     TraceFileInputs inputs;
+    TraceFileHitOrigin hit_origin;
   };
 
   //==============================================================================
@@ -166,11 +194,12 @@ namespace mkfit {
     TraceFileWriter &operator=(const TraceFileWriter &) = delete;
 
     // Appends the store's records and an Events entry, and with extras the
-    // seeds and tracks (has_seeds, has_tracks), the truth (has_truth) and the
-    // inputs (has_hits and has_inputs: Hits and Inputs). The record counts come
-    // from the store, and pass is counted here per (run, lumi, event, module),
-    // as CMSSW's writer does, for the records, the truth and the inputs apart;
-    // ev.n_rec and ev.pass are ignored. Returns the records' pass.
+    // seeds and tracks (has_seeds, has_tracks), the truth (has_truth), the
+    // inputs (has_hits and has_inputs: Hits and Inputs) and the hit origin
+    // (has_hit_origin). The record counts come from the store, and pass is
+    // counted here per (run, lumi, event, module), as CMSSW's writer does, for
+    // the records, the truth, the inputs and the hit origin apart; ev.n_rec and
+    // ev.pass are ignored. Returns the records' pass.
     int write(const TraceStore &store, const TraceFileEvent &ev, const TraceFileExtras *extras = nullptr);
 
     // Appends a Geometry entry, keyed by ev, unless the file has one with geom.md5.
@@ -211,13 +240,15 @@ namespace mkfit {
     bool file_has_tracks = false;  // the file has the Seeds and Tracks RNTuples
     bool file_has_truth = false;   // the file has the three truth RNTuples
     bool file_has_inputs = false;  // the file has the Hits and Inputs RNTuples
-    int n_with_seeds = 0, n_with_tracks = 0, n_with_truth = 0, n_with_hits = 0, n_with_inputs = 0;  // events
+    bool file_has_hit_origin = false;  // the file has the TruthHitOrigin RNTuple
+    int n_with_seeds = 0, n_with_tracks = 0, n_with_truth = 0, n_with_hits = 0, n_with_inputs = 0,
+        n_with_hit_origin = 0;  // events
     long long n_orphans = 0;  // truth and input entries whose key has no event in events
     double seconds = 0;
   };
 
-  // Reads Seeds, Tracks, TruthHits, SimTracks, TruthSeeds, Hits and Inputs, as
-  // far as the file has them, into extras[i] for events[i] (resized to
+  // Reads Seeds, Tracks, TruthHits, SimTracks, TruthSeeds, Hits, Inputs and
+  // TruthHitOrigin, as far as the file has them, into extras[i] for events[i] (resized to
   // events). The truth and the inputs are matched to the events by their key,
   // their passes counted apart from the records'. Throws std::runtime_error
   // when a seed or track entry has no event, or when an event's numbers of
@@ -241,6 +272,17 @@ namespace mkfit {
   // and build_trace_maps() runs; the records stay as loaded. n_layers: the
   // tracker's (Config::TrkInfo, which also says which layers are pixel ones).
   void trace_file_set_event(Event &ev, TraceFileExtras &extras, int n_layers);
+
+  // A rule that changes the truth (TruthHits) of an event by the hit origin,
+  // before trace_file_set_event(). 0: none. 1: a hit whose charge is mostly a
+  // secondary's (TruthHitOrigin cls kSecondary) loses its sim track, so that it
+  // is no particle's hit: not on the sim track's hit list, not mc_match in the
+  // records, not counted for the track in the reco-to-sim association. 2: as 1,
+  // only the hits of class kSecondary without any own charge (f_own 0), whose
+  // cluster holds no crossing of a SimTrack's own particle. Returns the number
+  // of hits that lost their sim track; throws for another rule or when the rule
+  // needs a hit origin the extras do not have.
+  long long trace_file_apply_hit_origin_rule(TraceFileExtras &x, int rule);
 
   // The extras of a standalone Event for TraceFileWriter, after the traced
   // search (Shell::ProcessEventStd()): its trace seeds (trSeeds_), its
