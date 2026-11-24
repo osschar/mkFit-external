@@ -3,6 +3,7 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
 #include "RecoTracker/MkFitCore/standalone/Event.h"
 #include "RecoTracker/MkFitCore/standalone/TrackExtra.h"
+#include "RecoTracker/MkFitCore/standalone/ConfigStandalone.h"
 
 #include "RecoTracker/MkFitCore/interface/Config.h"
 #include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -49,6 +51,9 @@ namespace mkfit {
 
     std::uint64_t lkey(int layer, int key) { return (std::uint64_t(std::uint32_t(layer)) << 32) | std::uint32_t(key); }
 
+    // The map from A's hits takes a B hit at most this far away, cm (10 um).
+    constexpr double kMaxHitDist = 1e-3;
+
     //==========================================================================
     // The hit map: B's (layer, index) -> the key A uses (the cluster index).
     //==========================================================================
@@ -56,15 +61,87 @@ namespace mkfit {
     struct HitMap {
       const TrackerInfo &ti;
       const Event &B;
-      int n_pix = 0, n_ot = 0;
+      int n_pix = 0, n_ot = 0;                    // B's hits
       std::vector<std::vector<int>> b_key;        // [layer][idx] -> key, -1 none
       std::vector<std::pair<int, int>> to_b[2];  // [0 pixel, 1 outer tracker][key] -> (layer, idx)
       int n_bad_mc = 0, n_dup_key = 0;
 
+      // The map from A's hits (by_pos): what became of A's hits.
+      bool by_pos = false;
+      double max_d = 0;
+      long long n_a = 0, n_mapped = 0, n_no_module = 0, n_far = 0, n_b_twice = 0, n_bad_key = 0;
+      std::vector<double> d_mapped;  // A-B distance of each mapped hit, cm
+
+      void count_b() {
+        for (int l = 0; l < (int)B.layerHits_.size(); ++l)
+          (pix(l) ? n_pix : n_ot) += B.layerHits_[l].size();
+      }
+
+      // From A's hits: each to the nearest B hit of the same layer and module, within max_dist (cm); a B hit taken
+      // once. Keys are A's indices (index spaces n_hits_pixel, n_hits_outer).
+      HitMap(const TrackerInfo &t, const Event &b, const TraceFileInputs &in, double max_dist)
+          : ti(t), B(b), by_pos(true), max_d(max_dist) {
+        count_b();
+        const int nl = b.layerHits_.size();
+        b_key.resize(nl);
+        for (int l = 0; l < nl; ++l)
+          b_key[l].assign(b.layerHits_[l].size(), -1);
+        to_b[0].assign(in.n_hits_pixel, {-1, -1});
+        to_b[1].assign(in.n_hits_outer, {-1, -1});
+        for (const auto &r : in.layers) {
+          const int l = r.layer;
+          if (l < 0 || l >= nl)
+            continue;
+          const HitVec &bh = b.layerHits_[l];
+          std::unordered_map<unsigned int, std::vector<int>> by_module;
+          for (int i = 0; i < (int)bh.size(); ++i)
+            by_module[bh[i].detIDinLayer()].push_back(i);
+          auto &tb = to_b[pix(l) ? 0 : 1];
+          for (std::size_t k = 0; k < r.idx.size(); ++k) {
+            ++n_a;
+            const int key = r.idx[k];
+            if (key < 0 || key >= (int)tb.size()) {
+              ++n_bad_key;
+              continue;
+            }
+            auto dist = [&](int i) {
+              const Hit &h = bh[i];
+              return std::sqrt((h.x() - r.x[k]) * (h.x() - r.x[k]) + (h.y() - r.y[k]) * (h.y() - r.y[k]) +
+                               (h.z() - r.z[k]) * (h.z() - r.z[k]));
+            };
+            int best = -1;
+            double best_d = 1e30;
+            auto it = by_module.find(r.det_in_layer[k]);
+            if (it == by_module.end()) {
+              ++n_no_module;
+              continue;
+            }
+            for (int i : it->second) {
+              const double d = dist(i);
+              if (d < best_d) {
+                best_d = d;
+                best = i;
+              }
+            }
+            if (best_d > max_d) {
+              ++n_far;
+              continue;
+            }
+            if (b_key[l][best] >= 0) {
+              ++n_b_twice;
+              continue;
+            }
+            b_key[l][best] = key;
+            tb[key] = {l, best};
+            ++n_mapped;
+            d_mapped.push_back(best_d);
+          }
+        }
+      }
+
       HitMap(const TrackerInfo &t, const Event &b) : ti(t), B(b) {
         const int nl = b.layerHits_.size();
-        for (int l = 0; l < nl; ++l)
-          (pix(l) ? n_pix : n_ot) += b.layerHits_[l].size();
+        count_b();
         b_key.resize(nl);
         to_b[0].assign(n_pix, {-1, -1});
         to_b[1].assign(n_ot, {-1, -1});
@@ -702,8 +779,8 @@ namespace mkfit {
 
   //============================================================================
 
-  int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out) {
-    HitMap hm(Config::TrkInfo, B);
+  int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out, const TraceFileExtras *xa) {
+    const HitMap hm = xa && xa->has_hits ? HitMap(Config::TrkInfo, B, xa->inputs, kMaxHitDist) : HitMap(Config::TrkInfo, B);
     out.clear();
     out.reserve(in.size());
     int n_bad = 0;
@@ -727,20 +804,162 @@ namespace mkfit {
     // 1. Hits
     //--------------------------------------------------------------------------
 
-    HitMap hm(ti, B);
+    // The map by B's mcHitID; with A's hits in the file also the map from them, which is then the one used.
+    const HitMap hm_mc(ti, B);
+    std::unique_ptr<HitMap> hm_pos;
+    if (xa.has_hits)
+      hm_pos = std::make_unique<HitMap>(ti, B, xa.inputs, kMaxHitDist);
+    const HitMap &hm = hm_pos ? *hm_pos : hm_mc;
     long long n_b_hits = hm.n_pix + hm.n_ot;
+
+    out("\n## 0. Inputs\n");
+    {
+      const BeamSpot &b = B.beamSpot_;
+      out("B's beam spot: x %.9g y %.9g z %.9g sigma_z %.9g width_x %.9g width_y %.9g dxdz %.9g dydz %.9g\n",
+          b.x, b.y, b.z, b.sigmaZ, b.beamWidthX, b.beamWidthY, b.dxdz, b.dydz);
+      if (xa.has_inputs) {
+        const BeamSpot &a = xa.inputs.beam_spot;
+        out("A's beam spot: x %.9g y %.9g z %.9g sigma_z %.9g width_x %.9g width_y %.9g dxdz %.9g dydz %.9g\n",
+            a.x, a.y, a.z, a.sigmaZ, a.beamWidthX, a.beamWidthY, a.dxdz, a.dydz);
+        const float av[8] = {a.x, a.y, a.z, a.sigmaZ, a.beamWidthX, a.beamWidthY, a.dxdz, a.dydz};
+        const float bv[8] = {b.x, b.y, b.z, b.sigmaZ, b.beamWidthX, b.beamWidthY, b.dxdz, b.dydz};
+        const char *nm[8] = {"x", "y", "z", "sigma_z", "width_x", "width_y", "dxdz", "dydz"};
+        std::string eq, ne;
+        for (int i = 0; i < 8; ++i)
+          (av[i] == bv[i] ? eq : ne) += std::string(" ") + nm[i];
+        out("beam spot, A against B: equal:%s; different:%s\n", eq.empty() ? " none" : eq.c_str(),
+            ne.empty() ? " none" : ne.c_str());
+        out("A's dead bins: %zu (n_phi_bins %d); B: Config::useDeadModules %d, %zu layers of dead regions\n",
+            xa.inputs.dead_layer.size(), xa.inputs.n_phi_bins, (int)Config::useDeadModules,
+            internal::deadvectors.size());
+        const TraceFileGeometry here = trace_file_geometry_of_config();
+        out("geometry: A's md5 %s (stamp '%s'), this run's (B's) md5 %s (stamp '%s'): %s\n",
+            xa.inputs.geom_md5.c_str(), xa.inputs.geom_version.c_str(), here.md5.c_str(), here.version.c_str(),
+            xa.inputs.geom_md5 == here.md5 ? "the same" : "different");
+      } else {
+        out("A: no inputs in the file (beam spot, dead bins, geometry)\n");
+      }
+    }
+
     out("\n## 1. Hits\n");
     out("B: %lld hits, %d pixel and %d outer tracker; mcHitID outside the ntuple's index range: %d; keys twice: %d\n",
         n_b_hits,
-        hm.n_pix,
-        hm.n_ot,
-        hm.n_bad_mc,
-        hm.n_dup_key);
+        hm_mc.n_pix,
+        hm_mc.n_ot,
+        hm_mc.n_bad_mc,
+        hm_mc.n_dup_key);
+    if (hm_pos) {
+      Quantiles qd;
+      for (double d : hm_pos->d_mapped)
+        qd.add(d);
+      out("hit map from A's Hits (A's index spaces: pixel %d, outer %d): %lld A hits; mapped %lld (the nearest B hit "
+          "of the same layer and module, within %.3g cm); no B hit in the module %lld; nearest farther %lld; B hit "
+          "taken twice %lld; index outside its space %lld\n",
+          xa.inputs.n_hits_pixel,
+          xa.inputs.n_hits_outer,
+          hm_pos->n_a,
+          hm_pos->n_mapped,
+          kMaxHitDist,
+          hm_pos->n_no_module,
+          hm_pos->n_far,
+          hm_pos->n_b_twice,
+          hm_pos->n_bad_key);
+      out("  A-B distance of the mapped hits, cm: %s\n", qd.str().c_str());
+      // The two maps, hit by hit, over all of A's hits.
+      long long n_same = 0, n_diff = 0, n_pos_only = 0, n_mc_only = 0, n_none = 0;
+      for (const auto &r : xa.inputs.layers)
+        for (int key : r.idx) {
+          const auto p = hm_pos->b_of(r.layer, key);
+          const auto m = hm_mc.b_of(r.layer, key);
+          if (p.first >= 0 && m.first >= 0)
+            (p == m ? n_same : n_diff)++;
+          else if (p.first >= 0)
+            ++n_pos_only;
+          else if (m.first >= 0)
+            ++n_mc_only;
+          else
+            ++n_none;
+        }
+      out("the map from A's Hits against the mcHitID map, over A's hits: the same B hit %lld; another B hit %lld; "
+          "mapped by Hits only %lld; by mcHitID only %lld; by neither %lld\n",
+          n_same,
+          n_diff,
+          n_pos_only,
+          n_mc_only,
+          n_none);
+      // The mapped hits compared field by field. The covariance per part (pixel, outer tracker): bitwise equal, and
+      // the largest difference of the 6 terms per hit in units of the diagonal, |a_ij - b_ij| / sqrt(a_ii a_jj)
+      // (A's diagonal), with the term it comes from.
+      long long n_pair = 0, n_pos_eq = 0, n_err_eq = 0, n_packed_eq = 0, n_detid_eq = 0;
+      long long n_part[2] = {0, 0}, n_err_eq_part[2] = {0, 0}, n_term_max[2][6] = {};
+      Quantiles qe[2];
+      static const int ti_i[6] = {0, 1, 1, 2, 2, 2}, ti_j[6] = {0, 0, 1, 0, 1, 2};  // SMatrixSym33 storage order
+      static const int diag[3] = {0, 2, 5};
+      static const char *term_name[6] = {"xx", "xy", "yy", "xz", "yz", "zz"};
+      for (const auto &r : xa.inputs.layers) {
+        const bool px = ti[r.layer].is_pixel();
+        const int part = px ? 0 : 1;
+        for (std::size_t k = 0; k < r.idx.size(); ++k) {
+          const auto p = hm_pos->b_of(r.layer, r.idx[k]);
+          if (p.first < 0)
+            continue;
+          ++n_pair;
+          ++n_part[part];
+          const Hit &h = B.layerHits_[p.first][p.second];
+          const Hit ha = xa.inputs.make_hit(r, k, px);
+          n_pos_eq += h.x() == r.x[k] && h.y() == r.y[k] && h.z() == r.z[k];
+          const float *eb = h.errArray();
+          const auto &ea = r.err[k];
+          bool e_eq = true;
+          double worst = 0;
+          int worst_t = 0;
+          for (int t = 0; t < 6; ++t) {
+            e_eq = e_eq && eb[t] == ea[t];
+            const double norm = std::sqrt(std::abs((double)ea[diag[ti_i[t]]] * ea[diag[ti_j[t]]]));
+            const double d = norm > 0 ? std::abs((double)eb[t] - ea[t]) / norm : (eb[t] == ea[t] ? 0. : 1e30);
+            if (d > worst) {
+              worst = d;
+              worst_t = t;
+            }
+          }
+          n_err_eq += e_eq;
+          n_err_eq_part[part] += e_eq;
+          if (!e_eq)
+            ++n_term_max[part][worst_t];
+          qe[part].add(worst);
+          n_packed_eq += h.detIDinLayer() == ha.detIDinLayer() && h.chargePerCM() == ha.chargePerCM() &&
+                         h.spanRows() == ha.spanRows() && h.spanCols() == ha.spanCols();
+          n_detid_eq += ti[r.layer].module_info(h.detIDinLayer()).detid == r.detid[k];
+        }
+      }
+      out("mapped hits, A's Hits against B's hits: %lld pairs; position bitwise equal %lld; covariance bitwise equal "
+          "%lld; detIDinLayer, chargePerCM, spanRows, spanCols all equal %lld; A's DetId = the DetId of B's module %lld\n",
+          n_pair,
+          n_pos_eq,
+          n_err_eq,
+          n_packed_eq,
+          n_detid_eq);
+      for (int part = 0; part < 2; ++part) {
+        std::string terms;
+        for (int t = 0; t < 6; ++t)
+          terms += std::string(" ") + term_name[t] + " " + std::to_string(n_term_max[part][t]);
+        out("  covariance, %s: %lld hits, bitwise equal %lld; largest |A - B| of the 6 terms per hit in units of A's "
+            "diagonal, sqrt(A_ii A_jj): %s; the term of the largest, where unequal:%s\n",
+            part == 0 ? "pixel" : "outer tracker",
+            n_part[part],
+            n_err_eq_part[part],
+            qe[part].str().c_str(),
+            terms.c_str());
+      }
+    }
 
-    // A's largest index per layer (TruthHits n_hits) against B's.
+    // A's largest index per layer (Hits' n_hits, else TruthHits') against B's.
     {
       std::vector<int> a_n(n_layers, 0), b_n(n_layers, 0), b_cnt(n_layers, 0);
       for (const auto &l : xa.truth.layers)
+        if (l.layer >= 0 && l.layer < n_layers)
+          a_n[l.layer] = l.n_hits;
+      for (const auto &l : xa.inputs.layers)
         if (l.layer >= 0 && l.layer < n_layers)
           a_n[l.layer] = l.n_hits;
       for (int l = 0; l < n_layers; ++l)
@@ -756,7 +975,8 @@ namespace mkfit {
         else
           bad += " " + std::to_string(l) + ":" + std::to_string(a_n[l]) + "/" + std::to_string(b_n[l]);
       }
-      out("largest index + 1 per layer (A's TruthHits n_hits against B's largest key + 1): %d of %d layers equal%s%s\n",
+      out("largest index + 1 per layer (A's Hits or TruthHits n_hits against B's largest key + 1): %d of %d layers "
+          "equal%s%s\n",
           n_eq,
           n_layers,
           bad.empty() ? "" : "; differ (layer:A/B):",
@@ -765,9 +985,9 @@ namespace mkfit {
       // layers' key ranges interleave (cluster order is by module), so only the totals can be checked here.
     }
 
-    // Every (layer, key) A refers to: does B have a hit with that key in the same layer?
+    // Every (layer, key) A refers to: does B have a hit with that key in the same layer? With both maps: the same?
     {
-      long long n_ref = 0, n_ok = 0, n_none = 0, n_other_layer = 0;
+      long long n_ref = 0, n_ok = 0, n_none = 0, n_other_layer = 0, n_maps_same = 0, n_maps_diff = 0;
       std::set<std::uint64_t> seen;
       auto chk = [&](int l, int k) {
         if (k < 0 || !seen.insert(lkey(l, k)).second)
@@ -780,6 +1000,8 @@ namespace mkfit {
           ++n_other_layer;
         else
           ++n_ok;
+        if (hm_pos)
+          (hm_mc.b_of(l, k) == hm_pos->b_of(l, k) ? n_maps_same : n_maps_diff)++;
       };
       for (const TrHitMatch &m : A.trHitMatches_)
         chk(m.layer, m.hit);
@@ -793,11 +1015,16 @@ namespace mkfit {
         for (int k : l.hit)
           chk(l.layer, k);
       out("distinct hits A refers to (records, seeds, tracks, truth): %lld; the key is a B hit in the same layer: "
-          "%lld; in another layer: %lld; no B hit with the key: %lld\n",
+          "%lld; in another layer: %lld; no B hit with the key: %lld (map %s)\n",
           n_ref,
           n_ok,
           n_other_layer,
-          n_none);
+          n_none,
+          hm_pos ? "from A's Hits" : "by mcHitID");
+      if (hm_pos)
+        out("  of these, the two maps give the same B hit (or none) for %lld, different ones for %lld\n",
+            n_maps_same,
+            n_maps_diff);
     }
 
     // Positions: A's hit matches give the hit back as the state on the module plane minus the residual (module

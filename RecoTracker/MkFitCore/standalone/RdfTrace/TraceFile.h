@@ -24,14 +24,22 @@
 //   and TruthSeeds (one entry per input seed: seed, sim, sim_frac, best_sim,
 //   best_frac). CMSSW's MkFitFWFF/Trace/interface/TraceRNTupleWriter.h says
 //   how cmsRun makes them.
+// - mkFit's inputs, when the writing job had them (cmsRun: the module
+//   MkFitTraceInputs), keyed like the records, with passes of their own: Hits
+//   (one entry per layer: layer, n_hits, and per hit idx, x, y, z, err,
+//   detid, det_in_layer, charge_pcm, span_rows, span_cols), Inputs (one entry
+//   per event: the beam spot bs_*, n_hits_pixel, n_hits_outer, the dead bins
+//   n_phi_bins, dead_layer, dead_q_bin, dead_phi_bin, and geom_md5,
+//   geom_version) and Geometry (one entry per distinct geometry: md5, version,
+//   bin, the bytes of TrackerInfo::write_bin_file()).
 //
 // TraceFileWriter writes this layout from the standalone. trace_file_events()
 // and trace_file_load() read such a file back into TraceStores (in the
 // standalone: Events, which AnRun analyses); trace_file_load_extras() reads
 // the tracks and the truth, and trace_file_set_event() gives them to a loaded
 // Event. The layout is CMSSW's: a change there must be made here too. A file
-// without the tracks or the truth RNTuples (written before they existed) still
-// loads; its events have neither.
+// without the tracks, the truth or the input RNTuples (written before they
+// existed) still loads; its events have none of them.
 //
 // A file holds the records exactly as the hooks left them. A trace from cmsRun
 // has no truth in its records (TrHitMatch::mc_match false, TrCandMeta::sim -1,
@@ -45,6 +53,8 @@
 // the reading build must have the record layout of the writing one: the CMSSW
 // trace build has neither MKFIT_TRACE_KALMAN_DEBUG nor MKFIT_TRACE_PROP_COMPARE.
 
+#include "RecoTracker/MkFitCore/interface/BeamSpot.h"
+#include "RecoTracker/MkFitCore/interface/Hit.h"
 #include "RecoTracker/MkFitCore/interface/TraceStore.h"
 #include "RecoTracker/MkFitCore/interface/Track.h"
 
@@ -99,14 +109,47 @@ namespace mkfit {
     std::vector<SeedSim> seeds;
   };
 
+  // mkFit's inputs of one traced event: Hits and Inputs.
+  struct TraceFileInputs {
+    struct LayerHits {
+      int layer = -1;
+      int n_hits = 0;  // 1 + the largest index of a hit in the layer
+      std::vector<int> idx;  // the index the records use (cmsRun: the cluster's index in its collection)
+      std::vector<float> x, y, z;
+      std::vector<std::array<float, 6>> err;  // Hit::errArray(): xx, xy, yy, xz, yz, zz
+      std::vector<std::uint32_t> detid;       // CMSSW DetId of the module
+      std::vector<std::uint16_t> det_in_layer, charge_pcm;
+      std::vector<std::uint8_t> span_rows, span_cols;
+    };
+    std::vector<LayerHits> layers;  // Hits
+
+    BeamSpot beam_spot;  // the EventOfHits' beam spot
+    int n_hits_pixel = 0, n_hits_outer = 0;  // index spaces of the pixel and the outer-tracker layers
+    int n_phi_bins = 0;                      // phi bins of a LayerOfHits
+    std::vector<int> dead_layer, dead_q_bin, dead_phi_bin;  // the EventOfHits' dead bins
+    std::string geom_md5, geom_version;  // TrackerInfo::write_bin_file() of the writing job, and its stamp
+
+    // The Hit of entry k of layer row lr, as the writing job had it (mcHitID as given).
+    Hit make_hit(const LayerHits &lr, int k, bool is_pixel, int mc_hit_id = -1) const;
+  };
+
+  // One entry of the Geometry RNTuple.
+  struct TraceFileGeometry {
+    std::string md5, version;
+    std::vector<std::uint8_t> bin;  // a geometry file, as TrackerInfo::read_bin_file() reads it
+  };
+
   // What a traced event has in the file beyond its records.
   struct TraceFileExtras {
     bool has_seeds = false;   // an entry of Seeds with this key, or n_seeds == 0
     bool has_tracks = false;  // likewise for Tracks and n_tracks
     bool has_truth = false;   // TruthHits or SimTracks entries with this key
+    bool has_hits = false;    // Hits entries with this key
+    bool has_inputs = false;  // an Inputs entry with this key
     TrackVec seeds;           // after cleaning: TrCandMeta::seed indexes them
     TrackVec tracks;          // mkFit's output
     TraceFileTruth truth;
+    TraceFileInputs inputs;
   };
 
   //==============================================================================
@@ -123,11 +166,15 @@ namespace mkfit {
     TraceFileWriter &operator=(const TraceFileWriter &) = delete;
 
     // Appends the store's records and an Events entry, and with extras the
-    // seeds and tracks (has_seeds, has_tracks) and the truth (has_truth). The
-    // record counts come from the store, and pass is counted here per (run, lumi,
-    // event, module), as CMSSW's writer does, for the records and the truth
-    // apart; ev.n_rec and ev.pass are ignored. Returns the records' pass.
+    // seeds and tracks (has_seeds, has_tracks), the truth (has_truth) and the
+    // inputs (has_hits and has_inputs: Hits and Inputs). The record counts come
+    // from the store, and pass is counted here per (run, lumi, event, module),
+    // as CMSSW's writer does, for the records, the truth and the inputs apart;
+    // ev.n_rec and ev.pass are ignored. Returns the records' pass.
     int write(const TraceStore &store, const TraceFileEvent &ev, const TraceFileExtras *extras = nullptr);
+
+    // Appends a Geometry entry, keyed by ev, unless the file has one with geom.md5.
+    void write_geometry(const TraceFileEvent &ev, const TraceFileGeometry &geom);
 
     // Commits the RNTuples and closes the file. The destructor calls it.
     void close();
@@ -163,38 +210,62 @@ namespace mkfit {
   struct TraceFileExtrasInfo {
     bool file_has_tracks = false;  // the file has the Seeds and Tracks RNTuples
     bool file_has_truth = false;   // the file has the three truth RNTuples
-    int n_with_seeds = 0, n_with_tracks = 0, n_with_truth = 0;  // events
-    long long n_orphans = 0;  // truth entries whose key has no event in events
+    bool file_has_inputs = false;  // the file has the Hits and Inputs RNTuples
+    int n_with_seeds = 0, n_with_tracks = 0, n_with_truth = 0, n_with_hits = 0, n_with_inputs = 0;  // events
+    long long n_orphans = 0;  // truth and input entries whose key has no event in events
     double seconds = 0;
   };
 
-  // Reads Seeds, Tracks, TruthHits, SimTracks and TruthSeeds, as far as the
-  // file has them, into extras[i] for events[i] (resized to events). The truth
-  // is matched to the events by its key, its pass counted apart from the
-  // records'. Throws std::runtime_error when a seed or track entry has no event,
-  // or when an event's numbers of seeds or tracks differ from Events.
+  // Reads Seeds, Tracks, TruthHits, SimTracks, TruthSeeds, Hits and Inputs, as
+  // far as the file has them, into extras[i] for events[i] (resized to
+  // events). The truth and the inputs are matched to the events by their key,
+  // their passes counted apart from the records'. Throws std::runtime_error
+  // when a seed or track entry has no event, or when an event's numbers of
+  // seeds or tracks differ from Events.
   TraceFileExtrasInfo trace_file_load_extras(const std::string &fname,
                                              const std::vector<TraceFileEvent> &events,
                                              std::vector<TraceFileExtras> &extras);
 
   // Gives a loaded Event what the file has beyond the records. Seeds go into
   // seedTracks_ (the cleaned seeds: a file has no other) and become the current
-  // seeds; tracks into candidateTracks_. With truth: layerHits_ get one Hit per
-  // index of the layer (no position) whose mcHitID points at an entry of
-  // simHitsInfo_ with the hit's sim track, simTracks_ get the sim tracks, and
-  // the Event is then left as Shell::ProcessEventStd() leaves it:
+  // seeds; tracks into candidateTracks_. With inputs the Event gets their beam
+  // spot. With truth or hits, layerHits_ get one Hit per index of the layer:
+  // with hits, the hits of Hits (position, covariance, packed data) and empty
+  // Hits for the indices between them; without, empty Hits. With truth a hit's
+  // mcHitID points at an entry of simHitsInfo_ with the hit's sim track (the
+  // others at one shared entry with mcTrackID -1), simTracks_ get the sim
+  // tracks, and the Event is then left as Shell::ProcessEventStd() leaves it:
   // filterOutMislabeledHitsInSimTracks(), the current seeds,
   // apply_trace_truth() with the Event as the source, build_trace_maps_etc().
-  // Without truth: trSeeds_ get the seeds and build_trace_maps() runs; the
-  // records stay as loaded. n_layers: the tracker's.
+  // Without truth: every hit points at the shared entry, trSeeds_ get the seeds
+  // and build_trace_maps() runs; the records stay as loaded. n_layers: the
+  // tracker's (Config::TrkInfo, which also says which layers are pixel ones).
   void trace_file_set_event(Event &ev, TraceFileExtras &extras, int n_layers);
 
   // The extras of a standalone Event for TraceFileWriter, after the traced
   // search (Shell::ProcessEventStd()): its trace seeds (trSeeds_), its
-  // candidateTracks_ and its truth. TruthSeeds gets the input seeds (seedTracks_)
-  // with their labels as sim, as the sample gives a seed its sim track
-  // (writeMemoryFile); best_sim stays -1.
+  // candidateTracks_, its truth and its inputs. TruthSeeds gets the input seeds
+  // (seedTracks_) with their labels as sim, as the sample gives a seed its sim
+  // track (writeMemoryFile); best_sim stays -1. Hits get layerHits_ (idx the
+  // position in the layer, detid from Config::TrkInfo's module), Inputs the
+  // beam spot, no dead bins, and the md5 of Config::TrkInfo as
+  // trace_file_geometry_of() writes it.
   TraceFileExtras trace_file_extras_of(const Event &ev);
+
+  // Config::TrkInfo as a Geometry entry: TrackerInfo::write_bin_file() with its
+  // own stamp, into a temporary file read back.
+  TraceFileGeometry trace_file_geometry_of_config();
+
+  // The Geometry entries of the file, in file order; empty when it has none.
+  std::vector<TraceFileGeometry> trace_file_geometries(const std::string &fname);
+
+  // The md5 of a byte buffer, as 32 hex digits.
+  std::string trace_file_md5(const std::vector<std::uint8_t> &bytes);
+
+  // One line about a loaded Event's hits, for comparing two loads or a load
+  // with the Event written: the number of hits and a hash over each hit's
+  // layer, index, position, covariance and packed data (not mcHitID).
+  std::string trace_file_hits_digest(const Event &ev);
 
 }  // namespace mkfit
 
