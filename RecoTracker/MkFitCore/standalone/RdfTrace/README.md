@@ -96,15 +96,37 @@ the RNTuple `Events`, one row per traced event (the five keys, `n_seeds_in`,
 `n_seeds`, `n_tracks`, the record counts `n_TrCandMeta` ..., `out_labels`).
 The layout is CMSSW's; a change there must be made here too.
 
+Since 2026-11-24 a file also has the RNTuples `Seeds` and `Tracks` (the seeds
+after cleaning, which `TrCandMeta::seed` indexes, and the output tracks, a row
+per track: `idx`, `label`, `state`, `chi2`, `score`, `status`, `n_found`,
+`hit_lyr`, `hit_idx`) and, when the writing job had truth, `TruthHits` (a row
+per layer: the hits with a sim track and that track), `SimTracks` (the sim
+tracks, as `Seeds`) and `TruthSeeds` (a row per input seed: its sim track by
+the writer's association). In cmsRun the module `MkFitTraceTruth` makes the
+truth as the tracking ntuple and `writeMemoryFile` do (CMSSW's
+`MkFitFWFF/Trace/plugins/MkFitTraceTruth.cc` says how, and where it differs).
+The truth has passes of its own, matched to the records' by the key.
+
 - `trace_file_events()` reads `Events`; `trace_file_load()` fills one
   `TraceStore` per row with that event's records and checks every record's key
-  and the counts. `TraceFileWriter` writes the same layout from the standalone.
+  and the counts. `trace_file_load_extras()` reads the tracks and the truth.
+  `TraceFileWriter` writes the same layout from the standalone
+  (`trace_file_extras_of()` gives a standalone `Event`'s tracks and truth).
 - `s.TraceReadFile()` makes an `Event` per row (evtID 1, 2, ... in file order;
-  the keys go to the log), builds the index maps (`Event::build_trace_maps()`,
-  which changes no record), writes the digest of the loaded records with
+  the keys go to the log), writes the digest of the loaded records with
   `digest_fname` (MKFITTRACE lines, the format of CMSSW's `mkFitTraceDigest`, so
-  the two compare with `diff`), and runs `RunBasicSeedCandCheck()`,
-  `RunSimTrackEfficiency()` and the two stage-2 checks.
+  the two compare with `diff`), gives each `Event` its tracks and truth
+  (`trace_file_set_event()`), and runs `RunBasicSeedCandCheck()`,
+  `RunSimTrackEfficiency()` and the two stage-2 checks. With truth, the
+  `Event`'s `layerHits_` (one `Hit` per index of a layer, no position, its
+  `mcHitID` pointing at its truth), `simHitsInfo_`, `simTracks_`, `seedTracks_`
+  (the cleaned seeds) and `candidateTracks_` are set, the records get their
+  truth through MkFitCore's `apply_trace_truth()`, and `build_trace_maps_etc()`
+  runs, as after `Shell::ProcessEventStd()`; `digest_truth_fname` gets the
+  digest after that. Without truth only the index maps are built and the
+  records stay as loaded. In cmsRun a layer's hit index is the cluster's index
+  in its whole cluster collection, so the layers of the one PU200 event hold
+  5.15 million `Hit`s in all for 344 thousand hits (about 250 MB).
 - Build: the records are read through `libMkFitRootDataFormats`'s
   dictionaries, so the build must have the writer's record layout. The CMSSW
   trace build has neither `MKFIT_TRACE_KALMAN_DEBUG` nor
@@ -114,13 +136,15 @@ The layout is CMSSW's; a change there must be made here too.
       ./mkFit --geom CMS-phase2 --shell --shell-command 'gROOT->SetBatch(kTRUE)' \
         --shell-command 's.TraceReadFile("trace.root", "digest.txt", "an-trace")'
 
-- What a file from cmsRun lacks: sim truth (`mc_match` false, `sim` -1,
-  `mc_track_id` -2), `TrCandMeta::event` (-1; the key fields have it),
-  `TrCandState::search_id` (set by `build_trace_maps_etc()` in the standalone,
-  after the event), and the seed tracks, hits and sim tracks. `AnRun` checks what
-  the events carry (`AnRun::Content_e`: seed tracks, sim truth), skips what
-  needs a missing part and says so in the log; the rest runs.
-  `SetContentMask(0)` makes it treat events of the standalone the same way.
+- What the records of a file from cmsRun lack: sim truth (`mc_match` false,
+  `sim` -1, `mc_track_id` -2), `TrCandMeta::event` (-1; the key fields have it)
+  and `TrCandState::search_id` (set by `build_trace_maps_etc()` in the
+  standalone, after the event); the truth tables give them back. A file written
+  before the tracks and the truth existed lacks the seed tracks, hits and sim
+  tracks as well. `AnRun` checks what the events carry (`AnRun::Content_e`: seed
+  tracks, sim truth), skips what needs a missing part and says so in the log;
+  the rest runs. `SetContentMask(0)` makes it treat events of the standalone the
+  same way.
 
 | analysis | needs | without seed tracks and sim truth |
 |---|---|---|

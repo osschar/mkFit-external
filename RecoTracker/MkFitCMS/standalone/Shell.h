@@ -250,12 +250,18 @@ namespace mkfit {
     // as mkFitTraceDigest prints them from the same file. Then AnRun:
     // RunBasicSeedCandCheck(), RunSimTrackEfficiency(),
     // Run_Stage2_RootState_QualityCheck(), Run_Stage2_RootState_Covariance_Check(),
-    // canvases to <prefix>.root, log to <prefix>.txt. What needs seed tracks or
-    // sim truth is skipped, as a trace file has neither; the log says what.
-    void TraceReadFile(const char *fname, const char *digest_fname = nullptr, const char *prefix = "mkfit-tracefile");
+    // canvases to <prefix>.root, log to <prefix>.txt. When the file has the
+    // seeds, the tracks and the truth (RdfTrace/TraceFile.h), the records get
+    // their truth (apply_trace_truth()) and each Event is left as
+    // ProcessEventStd() leaves it; digest_truth_fname then gets the digest of the
+    // records with the truth. What needs seed tracks or sim truth the file lacks
+    // is skipped; the log says what.
+    void TraceReadFile(const char *fname, const char *digest_fname = nullptr, const char *prefix = "mkfit-tracefile",
+                       const char *digest_truth_fname = nullptr);
     // TraceWriteFile() runs the traced search over the range as TraceDigest()
     // does and writes the trace into the trace file fname (none if nullptr), with
-    // run 1, lumi 1, event = evtID and module "mkFit". digest_fname: the digest
+    // run 1, lumi 1, event = evtID and module "mkFit", and with each event's
+    // seeds, tracks and truth (trace_file_extras_of()). digest_fname: the digest
     // of the events in memory, as MKFITTRACE lines. With a prefix, the analyses of
     // TraceReadFile() over the events in memory, using only the parts in
     // content_mask (AnRun::Content_e): 0 makes AnRun see what it sees in the
