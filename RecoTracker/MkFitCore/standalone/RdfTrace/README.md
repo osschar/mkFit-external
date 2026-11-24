@@ -77,12 +77,60 @@ Probes that read these records event by event: `RecoTracker/MkFitCMS/standalone/
 | `s.TraceDigest(n_ev, fname, prefix, n_thr)` | as `TraceFwdSearch()`, and writes to `fname` a digest of each event's trace: per record vector its size and a hash of its contents (`TraceDigest.h`). Two builds traced the same events identically when the files are equal. `AnRun` runs only with a prefix |
 | `s.LoopNEventsHlt(n)`, `s.ProcessEventHlt()`, `s.RunLSTintoPix()` | inward search of LST T5 seeds into the pixels (`Shell-LST.cc`) |
 | `s.TraceVectorSource()`, `s.TraceEventSource()` | smoke tests of the two RDF sources |
+| `s.TraceReadFile(fname, digest_fname, prefix)` | loads a trace file (below), one `Event` per traced event, and runs `AnRun` |
+| `s.TraceWriteFile(n_ev, fname, digest_fname, prefix, content_mask, n_thr)` | as `TraceDigest()`, and writes the trace into a trace file |
 
 Example:
 
     ./mkFit --input-file <sample.bin> --geom CMS-phase2 --seed-input cmssw \
       --build-mimi --build-mimi-v2p2 --num-iters-cmssw 1 --num-events 10 --shell \
       --shell-command 's.TraceFwdSearch(10, "fwd", 4)'
+
+## Trace files: a trace from cmsRun
+
+`TraceFile.{h,cc}` read and write the layout of CMSSW's `MkFitFWFF/Trace`
+(`TraceRNTupleWriter`, the cmsRun service `MkFitTraceWriter`): one RNTuple per
+record type, named as the record, a row per record with the fields `run`,
+`lumi`, `event`, `module`, `pass` and the record as `rec`, in store order; and
+the RNTuple `Events`, one row per traced event (the five keys, `n_seeds_in`,
+`n_seeds`, `n_tracks`, the record counts `n_TrCandMeta` ..., `out_labels`).
+The layout is CMSSW's; a change there must be made here too.
+
+- `trace_file_events()` reads `Events`; `trace_file_load()` fills one
+  `TraceStore` per row with that event's records and checks every record's key
+  and the counts. `TraceFileWriter` writes the same layout from the standalone.
+- `s.TraceReadFile()` makes an `Event` per row (evtID 1, 2, ... in file order;
+  the keys go to the log), builds the index maps (`Event::build_trace_maps()`,
+  which changes no record), writes the digest of the loaded records with
+  `digest_fname` (MKFITTRACE lines, the format of CMSSW's `mkFitTraceDigest`, so
+  the two compare with `diff`), and runs `RunBasicSeedCandCheck()`,
+  `RunSimTrackEfficiency()` and the two stage-2 checks.
+- Build: the records are read through `libMkFitRootDataFormats`'s
+  dictionaries, so the build must have the writer's record layout. The CMSSW
+  trace build has neither `MKFIT_TRACE_KALMAN_DEBUG` nor
+  `MKFIT_TRACE_PROP_COMPARE`: read its files with a build that has neither.
+- Run without a sample, the geometry is enough:
+
+      ./mkFit --geom CMS-phase2 --shell --shell-command 'gROOT->SetBatch(kTRUE)' \
+        --shell-command 's.TraceReadFile("trace.root", "digest.txt", "an-trace")'
+
+- What a file from cmsRun lacks: sim truth (`mc_match` false, `sim` -1,
+  `mc_track_id` -2), `TrCandMeta::event` (-1; the key fields have it),
+  `TrCandState::search_id` (set by `build_trace_maps_etc()` in the standalone,
+  after the event), and the seed tracks, hits and sim tracks. `AnRun` checks what
+  the events carry (`AnRun::Content_e`: seed tracks, sim truth), skips what
+  needs a missing part and says so in the log; the rest runs.
+  `SetContentMask(0)` makes it treat events of the standalone the same way.
+
+| analysis | needs | without seed tracks and sim truth |
+|---|---|---|
+| `RunBasicSeedCandCheck()` | seed tracks (seed pT, eta, hits), truth (good-hit fractions) | canvas `seeds` not made |
+| `RunSimTrackEfficiency()` | truth | skipped (canvas `simeff`) |
+| `Run_Stage2_RootState_QualityCheck()` | records; truth and seeds for the seed plots | `has_nan`, `s2_layer`, `s2_r`, `s2_z`, `s2_rz` and the summaries |
+| `Run_Stage2_RootState_Covariance_Check()` | records; truth and seeds for the `_vs_gf`, `_vs_eta`, `_vs_pt` plots | the six `h_log10_cov_*_all` and the summary |
+| `RunMetaVsSeedDuplicateCheck()` | seed tracks | skipped |
+| `Run_T5_vs_pT5_AsSeeds_DuplicateCount()`, `Run_T5s_into_Pix()` | truth and seed tracks | skipped |
+| `RunOldVecBased()` (one `Event`) | truth for `SeedIntoLay3`, `SeedIntoLay2`, `good_frac_by_meta` | those three skipped |
 
 ## Traps
 
@@ -103,6 +151,9 @@ Example:
   per-iteration copy keeps no other link to `seedTracks_`.
 - `fail` is 0 on every backward-fit record, because `getS` has no bracket. It
   does not mean the fit did not fail.
+- `Run_Stage2_RootState_Covariance_Check()` takes every meta's backward-search
+  stage without checking `stage_ids[2]`: a trace without the backward search
+  reads out of range there. The quality check next to it does check.
 
 Not to be confused with `RntDumper/`, the older TTree dumper for V2's hit
 selection.

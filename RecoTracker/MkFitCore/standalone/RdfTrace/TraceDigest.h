@@ -273,6 +273,16 @@ namespace mkfit::trace_digest {
       fprintf(f, "%4d %-17s %9zu %016llx\n", event, d.name, d.size, (unsigned long long)d.hash);
   }
 
+  // One line per vector in the format of CMSSW's MkFitFWFF/Trace (the service's printDigest and
+  // mkFitTraceDigest), so a trace from cmsRun and the same trace loaded here compare with diff:
+  //   MKFITTRACE digest <run>:<lumi>:<event> <module> pass=<pass> <vector> <size> <hash>
+  // key is everything between "digest" and the vector name (TraceFileEvent::key_string()).
+  template <typename Store>
+  void print_mkfittrace(FILE *f, const Store &s, const char *key) {
+    for (const VecDigest &d : digest_store(s))
+      fprintf(f, "MKFITTRACE digest %s %-17s %9zu %016llx\n", key, d.name, d.size, (unsigned long long)d.hash);
+  }
+
 }  // namespace mkfit::trace_digest
 
 #endif

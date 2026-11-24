@@ -285,6 +285,12 @@ namespace mkfit {
     mutable SeedVecInsp seedVecInsp_; // describe mixture of input seeds for HLT setup
 
     // Aggregators, maps
+    // build_trace_maps(): the index maps below, from the records alone; changes no
+    // record. Enough for a trace loaded from a file (RdfTrace/TraceFile.h).
+    // build_trace_maps_etc(): build_trace_maps(), then TrCandState::search_id,
+    // the per-meta sim info, TrCandMeta::sim and trSeeds_, from this Event's
+    // current seeds, candidate tracks and sim information.
+    void build_trace_maps();
     void build_trace_maps_etc();
 
     std::vector<int> trRootCands_;
