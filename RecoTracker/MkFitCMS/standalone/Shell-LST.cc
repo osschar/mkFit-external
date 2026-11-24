@@ -20,6 +20,7 @@
 
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/AnRun.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceDigest.h"
 #endif
 
 #include "TROOT.h"
@@ -941,6 +942,51 @@ namespace mkfit {
            ev_first, ev_last, n_thr);
 
     collect_events_std(ev_first, ev_last, n_thr, ev_vec);
+
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetPrefix(prefix);
+    ar->SetupRdfEvent(ev_vec);
+
+    ar->RunBasicSeedCandCheck();
+    ar->RunSimTrackEfficiency();
+
+    ar->DrawCanvasGroups();
+    ar->WriteCanvasGroupsToFile();
+
+    export_AnRun(ar);
+  }
+
+  // The trace of each event of the range, as TraceFwdSearch() runs it, reduced
+  // to a digest (RdfTrace/TraceDigest.h): one line per record vector with its
+  // size and a hash of its contents, written to fname. Two builds trace the same
+  // events identically when their files are equal. With a prefix, the events
+  // then go through TraceFwdSearch()'s AnRun analysis, which writes <prefix>.root
+  // and <prefix>.txt; without one they are deleted.
+  void Shell::TraceDigest(int Nevents, const char *fname, const char *prefix, int n_thr) {
+    std::vector<const Event*> ev_vec;
+
+    int ev_first, ev_last;
+    resolve_event_range(Nevents, ev_first, ev_last);
+    if (n_thr < 0)
+      n_thr = Config::numThreadsEvents;
+    printf("\n######### Shell::TraceDigest() -- events [%d, %d], n_thr = %d, digest to %s.\n\n",
+           ev_first, ev_last, n_thr, fname);
+
+    collect_events_std(ev_first, ev_last, n_thr, ev_vec);
+
+    FILE *f = fopen(fname, "w");
+    if (f == nullptr)
+      throw std::runtime_error(std::string("Shell::TraceDigest: can not open ") + fname);
+    trace_digest::print_header(f);
+    for (const Event *ev : ev_vec)
+      trace_digest::print(f, *ev, ev->evtID());
+    fclose(f);
+
+    if (prefix == nullptr) {
+      for (const Event *ev : ev_vec)
+        delete ev;
+      return;
+    }
 
     AnRun *ar = new AnRun(*tracker_info());
     ar->SetPrefix(prefix);
