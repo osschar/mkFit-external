@@ -795,7 +795,19 @@ namespace mkfit {
 
     // ProcessEvent() publishes the tracks as exported, before the duplicate cleaner, into candidateTracks_ with their
     // seed links, for quality_val() and the tracing; ctx.tracks holds the tracks after the cleaner.
+#ifdef MKFIT_TRACE
+    ctx.ev->tr_truth_masked = m_trace_truth_mode != 0;
+#endif
+
     ProcessEvent(ctx, SS_UseAll);
+
+#ifdef MKFIT_TRACE
+    // The truth after the search (SetTraceTruthMode(2)), while the current seeds
+    // are still this event's.
+    ctx.ev->tr_truth_masked = false;
+    if (m_trace_truth_mode == 2 && ctx.ev->currentSeedTracks_)
+      apply_trace_truth(*ctx.ev, *ctx.ev);
+#endif
 
     {
       // quality_val() ends in add_to_quality_sum(), which writes the static
@@ -1000,6 +1012,15 @@ namespace mkfit {
     ar->WriteCanvasGroupsToFile();
 
     export_AnRun(ar);
+  }
+
+  void Shell::SetTraceTruthMode(int mode) {
+    if (mode < 0 || mode > 2)
+      throw std::runtime_error("Shell::SetTraceTruthMode: mode must be 0, 1 or 2");
+    m_trace_truth_mode = mode;
+    printf("Shell::SetTraceTruthMode: %d (%s)\n", mode,
+           mode == 0 ? "truth from the Event at record time" :
+           mode == 1 ? "no truth, as a plain TraceStore" : "no truth at record time, apply_trace_truth() after");
   }
 
   //===========================================================================

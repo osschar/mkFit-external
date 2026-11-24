@@ -262,6 +262,15 @@ namespace mkfit {
     // loaded file, so the two outputs compare.
     void TraceWriteFile(int Nevents, const char *fname, const char *digest_fname = nullptr,
                         const char *prefix = nullptr, int content_mask = -1, int n_thr = 1);
+
+    // Where ProcessEventStd()'s trace gets its truth (TraceTruthSource in
+    // MkFitCore's TraceStore.h): 0 from the Event while the hooks record (the
+    // default, as always); 1 none, the Event answering as a plain TraceStore, as
+    // in cmsRun; 2 none while recording, then apply_trace_truth() with the Event
+    // as the source, after the search and before the trace maps. 0 and 2 must
+    // give the same trace.
+    void SetTraceTruthMode(int mode);
+    int GetTraceTruthMode() const { return m_trace_truth_mode; }
 #endif
 
     // Current default processing. N_events <= 0 means "use the configured
@@ -307,6 +316,7 @@ namespace mkfit {
     bool m_backward_search = true;
     bool m_bkw_search_v2p2 = false;
     bool m_remove_duplicates = Config::removeDuplicates;
+    int m_trace_truth_mode = 0;  // SetTraceTruthMode()
 
     using map_t = std::map<int, Track *>;
     using map_i = map_t::iterator;

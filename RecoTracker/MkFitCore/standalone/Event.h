@@ -210,15 +210,32 @@ namespace mkfit {
     // TraceStore's record-time information, from this Event's seeds and sim
     // information. tr_mc_match() and tr_mc_track_id() are the lookups the hooks
     // made through the Event before the store moved to MkFitCore.
-    int tr_event_id() const override { return evtID_; }
-    int tr_seed_label(int seed_idx) const override { return currentSeed(seed_idx).label(); }
+    //
+    // With tr_truth_masked the four answer as a plain TraceStore does, as in
+    // cmsRun; apply_trace_truth(*this, *this) afterwards, unmasked, gives the
+    // records their truth (Shell::SetTraceTruthMode()). tr_mc_hit_id() is not
+    // a hook's question and is never masked.
+    bool tr_truth_masked = false;
+    int tr_event_id() const override { return tr_truth_masked ? TraceStore::tr_event_id() : evtID_; }
+    int tr_seed_label(int seed_idx) const override {
+      return tr_truth_masked ? TraceStore::tr_seed_label(seed_idx) : currentSeed(seed_idx).label();
+    }
     bool tr_mc_match(int seed_idx, int mc_hit_id) const override {
+      if (tr_truth_masked)
+        return TraceStore::tr_mc_match(seed_idx, mc_hit_id);
       return simInfoForCurrentSeed(seed_idx).label == simHitsInfo_[mc_hit_id].mcTrackID();
     }
     int tr_mc_track_id(int mc_hit_id) const override {
+      if (tr_truth_masked)
+        return TraceStore::tr_mc_track_id(mc_hit_id);
       if (mc_hit_id >= 0 && mc_hit_id < (int)simHitsInfo_.size())
         return simHitsInfo_[mc_hit_id].mcTrackID();
       return -2;
+    }
+    int tr_mc_hit_id(int layer, int hit_idx) const override {
+      if (layer >= 0 && layer < (int)layerHits_.size() && hit_idx >= 0 && hit_idx < (int)layerHits_[layer].size())
+        return layerHits_[layer][hit_idx].mcHitID();
+      return -1;
     }
 
     // Copied from the current seeds in build_trace_maps_etc(), because the driver's
