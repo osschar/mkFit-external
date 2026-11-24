@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <mutex>
 
 namespace mkfit {
@@ -1038,7 +1039,8 @@ namespace mkfit {
     }
   }
 
-  void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix) {
+  void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix,
+                            const char *digest_truth_fname) {
     printf("\n######### Shell::TraceReadFile() -- %s\n\n", fname);
 
     const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
@@ -1071,9 +1073,79 @@ namespace mkfit {
       return;
     }
 
-    // The index maps only: the records stay as loaded, and there is no truth.
-    for (Event *ev : evs)
-      ev->build_trace_maps();
+    // The seeds, the tracks and the truth, as far as the file has them. With truth the records get it
+    // (apply_trace_truth()) and the Event is left as ProcessEventStd() leaves it; without, the records stay as loaded.
+    std::vector<TraceFileExtras> extras;
+    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras);
+    printf("Shell::TraceReadFile: tracks %s (%d events), truth %s (%d events, %lld entries without an event) in %.2f s\n",
+           xi.file_has_tracks ? "in the file" : "not in the file", xi.n_with_tracks,
+           xi.file_has_truth ? "in the file" : "not in the file", xi.n_with_truth, xi.n_orphans, xi.seconds);
+    const int n_layers = Config::TrkInfo.n_layers();
+    std::vector<std::string> ev_lines;
+    for (int i = 0; i < (int) evs.size(); ++i) {
+      Event &ev = *evs[i];
+      TraceFileExtras &x = extras[i];
+      trace_file_set_event(ev, x, n_layers);
+      char buf[1024];
+      if (!x.has_truth) {
+        snprintf(buf, sizeof(buf), "seeds %s, no truth", x.has_seeds ? "loaded" : "absent");
+        ev_lines.push_back(buf);
+        continue;
+      }
+      long long n_hits = 0, n_hits_sim = 0;
+      for (const auto &l : x.truth.layers) {
+        n_hits += l.n_hits;
+        n_hits_sim += l.hit.size();
+      }
+      int n_sims_hits = 0;
+      for (const Track &t : ev.simTracks_)
+        n_sims_hits += t.nFoundHits() > 0;
+      // The seeds' sim tracks: from their hits, as the trace's truth uses them (Event::simInfoForCurrentSeed()),
+      // against the writer's association (TruthSeeds, by the seed's label = its input index in cmsRun).
+      std::map<int, const TraceFileTruth::SeedSim *> by_seed;
+      bool assoc = false;
+      for (const auto &t : x.truth.seeds) {
+        by_seed[t.seed] = &t;
+        assoc = assoc || t.best_sim >= 0;
+      }
+      int n_lab = 0, n_sim = 0, n_best = 0, n_eq_sim = 0, n_eq_best = 0;
+      for (int k = 0; k < (int) ev.seedTracks_.size(); ++k) {
+        const int lab = ev.simInfoForCurrentSeed(k).label;
+        n_lab += lab >= 0;
+        auto it = by_seed.find(ev.seedTracks_[k].label());
+        if (!assoc || it == by_seed.end())
+          continue;
+        n_sim += it->second->sim >= 0;
+        n_best += it->second->best_sim >= 0;
+        n_eq_sim += lab >= 0 && lab == it->second->sim;
+        n_eq_best += lab >= 0 && lab == it->second->best_sim;
+      }
+      int n_meta_cand = 0, n_hm_match = 0, n_bk_sim = 0;
+      for (const TrCandMeta &m : ev.trCandMetas_)
+        n_meta_cand += m.sim >= 0;
+      for (const TrHitMatch &m : ev.trHitMatches_)
+        n_hm_match += m.mc_match;
+      for (const TrBkFitUpdate &u : ev.trBkFitUpdates_)
+        n_bk_sim += u.mc_track_id >= 0;
+      snprintf(buf, sizeof(buf),
+               "truth: hits %lld (index space), %lld with a sim track; sim tracks %d, %d with hits; "
+               "seeds %d, %d with a sim label from their hits; association (TruthSeeds): %s sim %d (equal %d), best %d "
+               "(equal %d); metas with a sim %d of %d; hit matches mc_match %d of %d; bkfit updates with a sim %d of %d",
+               n_hits, n_hits_sim, (int) ev.simTracks_.size(), n_sims_hits, (int) ev.seedTracks_.size(), n_lab,
+               assoc ? "" : "none,", n_sim, n_eq_sim, n_best, n_eq_best, n_meta_cand, (int) ev.trCandMetas_.size(),
+               n_hm_match, (int) ev.trHitMatches_.size(), n_bk_sim, (int) ev.trBkFitUpdates_.size());
+      ev_lines.push_back(buf);
+    }
+
+    if (digest_truth_fname) {
+      FILE *f = fopen(digest_truth_fname, "w");
+      if (f == nullptr)
+        throw std::runtime_error(std::string("Shell::TraceReadFile: can not open ") + digest_truth_fname);
+      fprintf(f, "# %s: %d traced events, loaded, with the file's truth applied\n", fname, (int) fevs.size());
+      for (int i = 0; i < (int) evs.size(); ++i)
+        trace_digest::print_mkfittrace(f, *evs[i], fevs[i].key_string().c_str());
+      fclose(f);
+    }
 
     AnRun *ar = new AnRun(*tracker_info());
     ar->SetPrefix(prefix);
@@ -1084,6 +1156,7 @@ namespace mkfit {
         n += fevs[i].n_rec[k];
       an_printf("### trace file event %d: %s seeds_in=%d seeds=%d tracks=%d records=%lld\n", i + 1,
                 fevs[i].key_string().c_str(), fevs[i].n_seeds_in, fevs[i].n_seeds, fevs[i].n_tracks, n);
+      an_printf("### trace file event %d: %s\n", i + 1, ev_lines[i].c_str());
     }
     std::vector<const Event *> ev_vec(evs.begin(), evs.end());
     ar->SetupRdfEvent(ev_vec);
@@ -1105,6 +1178,12 @@ namespace mkfit {
            ev_first, ev_last, n_thr, fname ? fname : "(none)");
 
     collect_events_std(ev_first, ev_last, n_thr, ev_vec);
+
+    // Each event's current seeds are left pointing at the slot's seed vector, which the next event of the slot
+    // overwrites (an_sim_seed_counts() then reads another event's seeds). Point them at the event's own copy,
+    // trSeeds_, the seeds of its search, as a loaded event has them.
+    for (const Event *ev : ev_vec)
+      const_cast<Event *>(ev)->setCurrentSeedTracks(ev->trSeeds_);
 
     FILE *df = nullptr;
     if (digest_fname) {
@@ -1130,8 +1209,10 @@ namespace mkfit {
         fe.n_tracks = ev->candidateTracks_.size();
         for (const Track &t : ev->candidateTracks_)
           fe.out_labels.push_back(t.label());
-        if (w)
-          fe.pass = w->write(*ev, fe);
+        if (w) {
+          const TraceFileExtras x = trace_file_extras_of(*ev);
+          fe.pass = w->write(*ev, fe, &x);
+        }
         if (df)
           trace_digest::print_mkfittrace(df, *ev, fe.key_string().c_str());
         n_rec += ev->trCandMetas_.size() + ev->trCandStages_.size() + ev->trCandStates_.size() +
