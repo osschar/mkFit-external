@@ -58,13 +58,7 @@ namespace mkfit {
     validation_.resetValidationMaps();  // need to reset maps for every event.
 
   #ifdef MKFIT_TRACE
-    trCandMetas_.clear();
-    trCandStages_.clear();
-    trCandStates_.clear();
-    trLayerSearches_.clear();
-    trHitMatches_.clear();
-    trKalmanUpdates_.clear();
-    trBkFitUpdates_.clear();
+    clear_trace();
     trSeeds_.clear();
     trSIFHforSeedByMeta_.clear();
     trSIFHforCandByMeta_.clear();
