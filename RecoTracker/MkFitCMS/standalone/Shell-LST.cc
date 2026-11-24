@@ -23,6 +23,7 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceDigest.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceCompare.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceHitOrigin.h"
 #endif
 
 #include "TROOT.h"
@@ -1204,6 +1205,76 @@ namespace mkfit {
 
     run_trace_file_analyses(ar);
 
+    export_AnRun(ar);
+  }
+
+  void Shell::TraceHitOriginReport(const char *fname, const char *out_fname, int rule, int file_event,
+                                   bool with_sample, const char *prefix) {
+    printf("\n######### Shell::TraceHitOriginReport() -- %s, rule %d, event %d\n\n", fname, rule, file_event);
+
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    if (file_event < 0 || file_event >= (int) fevs.size())
+      throw std::runtime_error("Shell::TraceHitOriginReport: no traced event " + std::to_string(file_event) + " in " +
+                               fname);
+    std::vector<Event *> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(new Event(i + 1, Config::TrkInfo.n_layers()));
+    TraceFileLoadInfo li;
+    std::vector<TraceFileExtras> extras;
+    try {
+      li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i]; });
+      trace_file_load_extras(fname, fevs, extras);
+      if (!extras[file_event].has_hit_origin || !extras[file_event].has_truth)
+        throw std::runtime_error(std::string("Shell::TraceHitOriginReport: no hit origin or no truth for ") +
+                                 fevs[file_event].key_string());
+    } catch (...) {
+      for (Event *ev : evs)
+        delete ev;
+      throw;
+    }
+    printf("Shell::TraceHitOriginReport: %d events, %lld records in %.2f s\n", (int) fevs.size(), li.n_records,
+           li.seconds);
+
+    const int n_layers = Config::TrkInfo.n_layers();
+    std::vector<TraceFileTruth> truth_w1(evs.size());
+    for (int i = 0; i < (int) evs.size(); ++i) {
+      truth_w1[i] = extras[i].truth;
+      const long long n = extras[i].has_hit_origin ? trace_file_apply_hit_origin_rule(extras[i], rule) : 0;
+      printf("Shell::TraceHitOriginReport: %s: rule %d took the sim track of %lld hits\n",
+             fevs[i].key_string().c_str(), rule, n);
+      trace_file_set_event(*evs[i], extras[i], n_layers);
+    }
+
+    const Event *sample = nullptr;
+    if (with_sample) {
+      int ev_first, ev_last;
+      resolve_event_range(1, ev_first, ev_last);
+      GoToEvent(ev_first);
+      sample = m_ctx.ev;
+      printf("Shell::TraceHitOriginReport: the sample's event %d as the same physics event\n", ev_first);
+    }
+
+    FILE *f = fopen(out_fname, "w");
+    if (f == nullptr)
+      throw std::runtime_error(std::string("Shell::TraceHitOriginReport: can not open ") + out_fname);
+    fprintf(f, "# %s, traced event %d: %s\n", fname, file_event, fevs[file_event].key_string().c_str());
+    if (sample)
+      fprintf(f, "# sample: event %d of the Shell's data file\n", sample->evtID());
+    trace_hit_origin_report(f, *evs[file_event], extras[file_event], truth_w1[file_event], rule, sample);
+    fclose(f);
+    printf("Shell::TraceHitOriginReport: report in %s\n", out_fname);
+
+    if (!prefix) {
+      for (Event *ev : evs)
+        delete ev;
+      return;
+    }
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetPrefix(prefix);
+    an_printf("### trace file %s, %d traced events, hit-origin rule %d\n", fname, (int) fevs.size(), rule);
+    std::vector<const Event *> ev_vec(evs.begin(), evs.end());
+    ar->SetupRdfEvent(ev_vec);
+    run_trace_file_analyses(ar);
     export_AnRun(ar);
   }
 

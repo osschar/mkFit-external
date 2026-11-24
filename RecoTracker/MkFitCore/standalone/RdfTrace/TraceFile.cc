@@ -332,6 +332,51 @@ namespace mkfit {
       }
     };
 
+    // As CMSSW's TraceRNTupleWriter's HitOriginTuple: the same fields and descriptions.
+    struct HitOriginTuple {
+      KeyFields key;
+      std::shared_ptr<std::int32_t> layer, n_hits;
+      std::shared_ptr<std::vector<std::int32_t>> hit, sim, sec_pdg, sec_proc;
+      std::shared_ptr<std::vector<float>> f_own, f_sec, f_pu, f_unm;
+      std::shared_ptr<std::vector<std::uint8_t>> cls;
+      std::unique_ptr<ROOT::RNTupleWriter> writer;
+
+      void open(TDirectory &dir) {
+        auto model = ROOT::RNTupleModel::Create();
+        key.make(*model);
+        layer = model->MakeField<std::int32_t>("layer");
+        n_hits = model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        hit = model->MakeField<std::vector<std::int32_t>>("hit", "indices of the hits with simulated charge");
+        sim = model->MakeField<std::vector<std::int32_t>>(
+            "sim", "the sim track (index into SimTracks) of the signal SimTrack with most of the charge, -1 none");
+        f_own = model->MakeField<std::vector<float>>("f_own", "charge fraction from a SimTrack's own particle");
+        f_sec = model->MakeField<std::vector<float>>("f_sec", "charge fraction from a secondary that is no SimTrack");
+        f_pu = model->MakeField<std::vector<float>>("f_pu", "charge fraction from pileup (no sim hits in the job)");
+        f_unm = model->MakeField<std::vector<float>>("f_unm", "signal charge fraction whose sim hit was not found");
+        cls = model->MakeField<std::vector<std::uint8_t>>("cls", "the largest of 1 own, 2 secondary, 3 unknown; 0 none");
+        sec_pdg = model->MakeField<std::vector<std::int32_t>>("sec_pdg", "particle type of the largest secondary, 0 none");
+        sec_proc = model->MakeField<std::vector<std::int32_t>>("sec_proc", "its creating process (G4 subtype), 0 none");
+        writer = ROOT::RNTupleWriter::Append(std::move(model), "TruthHitOrigin", dir, write_options());
+      }
+      void fill(const TraceFileEvent &ev, int p, const std::vector<TraceFileHitOrigin::LayerHits> &v) {
+        key.set(ev, p);
+        for (const auto &l : v) {
+          *layer = l.layer;
+          *n_hits = l.n_hits;
+          hit->assign(l.hit.begin(), l.hit.end());
+          sim->assign(l.sim.begin(), l.sim.end());
+          *f_own = l.f_own;
+          *f_sec = l.f_sec;
+          *f_pu = l.f_pu;
+          *f_unm = l.f_unm;
+          *cls = l.cls;
+          sec_pdg->assign(l.sec_pdg.begin(), l.sec_pdg.end());
+          sec_proc->assign(l.sec_proc.begin(), l.sec_proc.end());
+          writer->Fill();
+        }
+      }
+    };
+
   }  // namespace
 
   std::string TraceFileEvent::key_string() const {
@@ -367,9 +412,10 @@ namespace mkfit {
     HitsTuple hits;
     InputsTuple inputs;
     GeometryTuple geometry;
+    HitOriginTuple hitOrigin;
 
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> passes, truthPasses,
-        inputPasses;
+        inputPasses, originPasses;
     std::set<std::string> geomMd5s;
   };
 
@@ -407,6 +453,7 @@ namespace mkfit {
     m_impl->hits.open(dir);
     m_impl->inputs.open(dir);
     m_impl->geometry.open(dir);
+    m_impl->hitOrigin.open(dir);
   }
 
   TraceFileWriter::~TraceFileWriter() { close(); }
@@ -460,6 +507,10 @@ namespace mkfit {
       if (x->has_inputs)
         I.inputs.fill(ev, ip, x->inputs);
     }
+    if (x && x->has_hit_origin) {
+      const int op = I.originPasses[{ev.run, ev.lumi, ev.event, ev.module}]++;
+      I.hitOrigin.fill(ev, op, x->hit_origin.layers);
+    }
     return p;
   }
 
@@ -497,6 +548,7 @@ namespace mkfit {
     I.hits.writer.reset();
     I.inputs.writer.reset();
     I.geometry.writer.reset();
+    I.hitOrigin.writer.reset();
     I.file->Close();
     I.file.reset();
   }
@@ -876,6 +928,45 @@ namespace mkfit {
       }
     }
 
+    info.file_has_hit_origin = file_has_rntuple(*f, "TruthHitOrigin");
+    if (info.file_has_hit_origin) {
+      auto reader = ROOT::RNTupleReader::Open("TruthHitOrigin", fname);
+      auto vLayer = reader->GetView<std::int32_t>("layer");
+      auto vNHits = reader->GetView<std::int32_t>("n_hits");
+      auto vHit = reader->GetView<std::vector<std::int32_t>>("hit");
+      auto vSim = reader->GetView<std::vector<std::int32_t>>("sim");
+      auto vOwn = reader->GetView<std::vector<float>>("f_own");
+      auto vSec = reader->GetView<std::vector<float>>("f_sec");
+      auto vPu = reader->GetView<std::vector<float>>("f_pu");
+      auto vUnm = reader->GetView<std::vector<float>>("f_unm");
+      auto vCls = reader->GetView<std::vector<std::uint8_t>>("cls");
+      auto vPdg = reader->GetView<std::vector<std::int32_t>>("sec_pdg");
+      auto vProc = reader->GetView<std::vector<std::int32_t>>("sec_proc");
+      for_each_row(*reader, "TruthHitOrigin", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        extras[e].has_hit_origin = true;
+        TraceFileHitOrigin::LayerHits &l = extras[e].hit_origin.layers.emplace_back();
+        l.layer = vLayer(i);
+        l.n_hits = vNHits(i);
+        const auto &h = vHit(i), &sm = vSim(i), &pdg = vPdg(i), &proc = vProc(i);
+        l.hit.assign(h.begin(), h.end());
+        l.sim.assign(sm.begin(), sm.end());
+        l.f_own = vOwn(i);
+        l.f_sec = vSec(i);
+        l.f_pu = vPu(i);
+        l.f_unm = vUnm(i);
+        l.cls = vCls(i);
+        l.sec_pdg.assign(pdg.begin(), pdg.end());
+        l.sec_proc.assign(proc.begin(), proc.end());
+        const std::size_t n = l.hit.size();
+        for (std::size_t s : {l.sim.size(), l.f_own.size(), l.f_sec.size(), l.f_pu.size(), l.f_unm.size(), l.cls.size(),
+                              l.sec_pdg.size(), l.sec_proc.size()})
+          if (s != n)
+            throw std::runtime_error("trace_file_load_extras: a TruthHitOrigin entry with fields of different lengths");
+      });
+      for (const TraceFileExtras &x : extras)
+        info.n_with_hit_origin += x.has_hit_origin;
+    }
+
     info.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return info;
   }
@@ -1047,6 +1138,36 @@ namespace mkfit {
     ev.setCurrentSeedTracks(ev.seedTracks_);
     apply_trace_truth(ev, ev);
     ev.build_trace_maps_etc();
+  }
+
+  long long trace_file_apply_hit_origin_rule(TraceFileExtras &x, int rule) {
+    if (rule == 0)
+      return 0;
+    if (rule != 1 && rule != 2)
+      throw std::runtime_error("trace_file_apply_hit_origin_rule: unknown rule " + std::to_string(rule));
+    if (!x.has_hit_origin)
+      throw std::runtime_error("trace_file_apply_hit_origin_rule: rules 1 and 2 need the hit origin (TruthHitOrigin)");
+    std::set<std::pair<int, int>> secondary;  // (layer, hit)
+    for (const auto &l : x.hit_origin.layers)
+      for (std::size_t k = 0; k < l.hit.size(); ++k)
+        if (l.cls[k] == TraceFileHitOrigin::kSecondary && (rule == 1 || l.f_own[k] <= 0.f))
+          secondary.emplace(l.layer, l.hit[k]);
+    long long n = 0;
+    for (auto &l : x.truth.layers) {
+      std::size_t w = 0;
+      for (std::size_t k = 0; k < l.hit.size(); ++k) {
+        if (secondary.count({l.layer, l.hit[k]})) {
+          ++n;
+          continue;
+        }
+        l.hit[w] = l.hit[k];
+        l.sim[w] = l.sim[k];
+        ++w;
+      }
+      l.hit.resize(w);
+      l.sim.resize(w);
+    }
+    return n;
   }
 
   TraceFileExtras trace_file_extras_of(const Event &ev) {

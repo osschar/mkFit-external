@@ -1,0 +1,438 @@
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceHitOrigin.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
+
+#include "RecoTracker/MkFitCore/standalone/ConfigStandalone.h"
+#include "RecoTracker/MkFitCore/standalone/Event.h"
+#include "RecoTracker/MkFitCore/standalone/TrackExtra.h"
+
+#include "RecoTracker/MkFitCore/interface/Config.h"
+#include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace mkfit {
+
+  namespace {
+
+    std::int64_t hkey(int layer, int idx) { return (std::int64_t(layer) << 32) | std::uint32_t(idx); }
+
+    struct Origin {
+      int cls = 0;
+      bool sec_only = false;  // class secondary and no own charge
+      int sim = -1;
+      float f_own = 0, f_sec = 0, f_pu = 0, f_unm = 0;
+      int pdg = 0, proc = 0;
+    };
+
+    // Column of a hit's class: 0 unlisted (no digi-sim link), 1 + TraceFileHitOrigin::cls.
+    constexpr int kNCol = 5;
+    const char *const kColName[kNCol] = {"unlisted", "none", "own", "secondary", "unknown"};
+    constexpr int kColSec = 1 + TraceFileHitOrigin::kSecondary;
+
+    // Detector part of a layer: 0 pixel barrel, 1 pixel endcap, 2 outer barrel, 3 outer endcap.
+    constexpr int kNPart = 4;
+    const char *const kPartName[kNPart] = {"PXB", "PXE", "OTB", "OTE"};
+    int part_of(int layer) {
+      const LayerInfo &li = Config::TrkInfo[layer];
+      return (li.is_pixel() ? 0 : 2) + (li.is_barrel() ? 0 : 1);
+    }
+
+    struct Counts {
+      long long n[kNCol] = {0, 0, 0, 0, 0};
+      long long n_sec_only = 0;  // of n[kColSec]: without any own charge
+      long long tot() const {
+        long long t = 0;
+        for (long long v : n)
+          t += v;
+        return t;
+      }
+    };
+
+    void print_counts_header(FILE *f, const char *what) {
+      fprintf(f, "  %-34s %9s", what, "total");
+      for (const char *c : kColName)
+        fprintf(f, " %10s", c);
+      fprintf(f, " %10s   secondary share\n", "sec_no_own");
+    }
+    void print_counts(FILE *f, const char *what, const Counts &c) {
+      fprintf(f, "  %-34s %9lld", what, c.tot());
+      for (long long v : c.n)
+        fprintf(f, " %10lld", v);
+      fprintf(f, " %10lld   %.4f\n", c.n_sec_only, c.tot() ? double(c.n[kColSec]) / c.tot() : 0.);
+    }
+
+    const char *prod_name(int p) {
+      switch (p) {
+        case 1:
+          return "signal";
+        case 2:
+          return "in-time pileup";
+        case 3:
+          return "out-of-time pileup";
+        default:
+          return "not set";
+      }
+    }
+
+    // The reco-to-sim association of each output track under the Event's truth, as AnRun does it
+    // (an_sim_assoc_counts(): the seed found by label, its hits left out unless MTV-like).
+    std::vector<int> track_sims(const Event &ev) {
+      std::vector<int> out;
+      const TrackVec *seeds = nullptr;
+      try {
+        seeds = &ev.currentSeedTracks();
+      } catch (...) {
+        seeds = nullptr;
+      }
+      std::map<int, int> seed_by_label;
+      if (seeds)
+        for (int i = 0; i < (int)seeds->size(); ++i)
+          seed_by_label.emplace((*seeds)[i].label(), i);
+      for (const Track &c : ev.candidateTracks_) {
+        TrackExtra extra(c.label());
+        extra.setmcTrackID(-1);
+        auto si = seed_by_label.find(c.label());
+        if (seeds && si != seed_by_label.end())
+          extra.findMatchingSeedHits(c, (*seeds)[si->second], ev.layerHits_);
+        extra.setMCTrackIDInfo(c, ev.layerHits_, ev.simHitsInfo_, ev.simTracks_, false, false);
+        out.push_back(extra.mcTrackID());
+      }
+      return out;
+    }
+
+  }  // namespace
+
+  void trace_hit_origin_report(
+      FILE *f, Event &ev, const TraceFileExtras &x, const TraceFileTruth &truth_w1, int rule, const Event *sample) {
+    const int n_layers = Config::TrkInfo.n_layers();
+
+    // The hit origin by (layer, index).
+    std::unordered_map<std::int64_t, Origin> origin;
+    long long n_rows = 0;
+    for (const auto &l : x.hit_origin.layers) {
+      ++n_rows;
+      for (std::size_t k = 0; k < l.hit.size(); ++k) {
+        Origin &o = origin[hkey(l.layer, l.hit[k])];
+        o.cls = l.cls[k];
+        o.sec_only = l.cls[k] == TraceFileHitOrigin::kSecondary && l.f_own[k] <= 0.f;
+        o.sim = l.sim[k];
+        o.f_own = l.f_own[k];
+        o.f_sec = l.f_sec[k];
+        o.f_pu = l.f_pu[k];
+        o.f_unm = l.f_unm[k];
+        o.pdg = l.sec_pdg[k];
+        o.proc = l.sec_proc[k];
+      }
+    }
+    auto col_of = [&](int layer, int idx) -> int {
+      auto it = origin.find(hkey(layer, idx));
+      return it == origin.end() ? 0 : 1 + it->second.cls;
+    };
+    // Counts a hit into c.
+    auto add = [&](Counts &c, int layer, int idx) {
+      auto it = origin.find(hkey(layer, idx));
+      if (it == origin.end()) {
+        ++c.n[0];
+        return;
+      }
+      ++c.n[1 + it->second.cls];
+      c.n_sec_only += it->second.sec_only;
+    };
+
+    fprintf(f, "### hit origin report; rule %d (%s)\n", rule,
+            rule == 0   ? "the truth as in the file"
+            : rule == 1 ? "hits of class secondary have no sim track"
+                        : "hits of class secondary without own charge have no sim track");
+
+    // ---- 1. The table.
+    {
+      long long n_hits_file = 0;
+      for (const auto &l : x.inputs.layers)
+        n_hits_file += l.idx.size();
+      fprintf(f, "\n=== 1. TruthHitOrigin: %lld rows, %zu hits with simulated charge (a digi-sim link), of %lld hits "
+              "in Hits\n", n_rows, origin.size(), n_hits_file);
+      Counts all, by_part[kNPart];
+      for (const auto &l : x.inputs.layers)
+        for (int idx : l.idx) {
+          add(all, l.layer, idx);
+          add(by_part[part_of(l.layer)], l.layer, idx);
+        }
+      print_counts_header(f, "hits of Hits");
+      print_counts(f, "all", all);
+      for (int p = 0; p < kNPart; ++p)
+        print_counts(f, kPartName[p], by_part[p]);
+      double s_own = 0, s_sec = 0, s_pu = 0, s_unm = 0;
+      long long n_sec0 = 0, n_sec01 = 0, n_sec05 = 0;
+      std::map<std::pair<int, int>, long long> types;
+      for (const auto &[k, o] : origin) {
+        s_own += o.f_own;
+        s_sec += o.f_sec;
+        s_pu += o.f_pu;
+        s_unm += o.f_unm;
+        n_sec0 += o.f_sec > 0;
+        n_sec01 += o.f_sec > 0.1f;
+        n_sec05 += o.f_sec > 0.5f;
+        if (o.cls == TraceFileHitOrigin::kSecondary)
+          ++types[{o.pdg, o.proc}];
+      }
+      const double n = origin.size();
+      fprintf(f, "  listed hits, mean fractions: own %.4f secondary %.4f pileup %.4f unmatched %.4f noise %.4f\n",
+              s_own / n, s_sec / n, s_pu / n, s_unm / n, 1. - (s_own + s_sec + s_pu + s_unm) / n);
+      fprintf(f, "  listed hits with f_sec > 0: %lld, > 0.1: %lld, > 0.5: %lld\n", n_sec0, n_sec01, n_sec05);
+      std::vector<std::pair<long long, std::pair<int, int>>> tv;
+      for (const auto &[k, v] : types)
+        tv.push_back({v, k});
+      std::sort(tv.rbegin(), tv.rend());
+      fprintf(f, "  secondary-dominated hits by the largest secondary's (pdg, process):");
+      for (std::size_t i = 0; i < std::min<std::size_t>(tv.size(), 12); ++i)
+        fprintf(f, " (%d,%d) %lld;", tv[i].second.first, tv[i].second.second, tv[i].first);
+      fprintf(f, "\n");
+    }
+
+    // ---- 2. Way 1's labels.
+    std::unordered_map<std::int64_t, int> w1;  // (layer, index) -> way 1's sim track
+    for (const auto &l : truth_w1.layers)
+      for (std::size_t k = 0; k < l.hit.size(); ++k)
+        w1[hkey(l.layer, l.hit[k])] = l.sim[k];
+    auto prod_of = [&](int sim) -> int {
+      return sim >= 0 && sim < (int)truth_w1.simTracks.size() ? (int)truth_w1.simTracks[sim].prodType() : 0;
+    };
+    {
+      fprintf(f, "\n=== 2. way 1 (TruthHits): %zu hits with a sim track, by the class of their charge\n", w1.size());
+      Counts all, by_prod[4], by_part[kNPart];
+      long long eq = 0, ne = 0, none = 0;
+      for (const auto &[k, sim] : w1) {
+        const int layer = k >> 32, idx = int(std::uint32_t(k));
+        const int c = col_of(layer, idx);
+        add(all, layer, idx);
+        add(by_prod[prod_of(sim)], layer, idx);
+        add(by_part[part_of(layer)], layer, idx);
+        if (prod_of(sim) == 1 && (c == 2 || c == 3)) {
+          const int os = origin.at(k).sim;
+          (os < 0 ? none : os == sim ? eq : ne) += 1;
+        }
+      }
+      print_counts_header(f, "way 1's labelled hits");
+      print_counts(f, "all", all);
+      for (int p = 0; p < 4; ++p)
+        if (by_prod[p].tot())
+          print_counts(f, (std::string("label: ") + prod_name(p)).c_str(), by_prod[p]);
+      for (int p = 0; p < kNPart; ++p)
+        print_counts(f, kPartName[p], by_part[p]);
+      fprintf(f, "  signal-labelled hits of class own or secondary: the origin's sim track equals way 1's %lld, "
+              "differs %lld, none %lld\n", eq, ne, none);
+    }
+
+    // ---- 3. Way 1 against the sample.
+    if (sample && x.has_inputs) {
+      const int npix = x.inputs.n_hits_pixel;
+      std::unordered_map<std::int64_t, int> smp;  // (layer, cmsRun index) -> the sample's label, -1 none
+      std::unordered_map<std::int64_t, const Hit *> smp_hit;
+      long long n_smp = 0, n_out = 0;
+      for (int l = 0; l < (int)sample->layerHits_.size() && l < n_layers; ++l) {
+        const bool pix = Config::TrkInfo[l].is_pixel();
+        for (const Hit &h : sample->layerHits_[l]) {
+          ++n_smp;
+          const int id = h.mcHitID();
+          const int idx = pix ? id : id - npix;
+          if (id < 0 || idx < 0) {
+            ++n_out;
+            continue;
+          }
+          const int lab = id < (int)sample->simHitsInfo_.size() ? sample->simHitsInfo_[id].mcTrackID() : -1;
+          smp[hkey(l, idx)] = lab;
+          smp_hit[hkey(l, idx)] = &h;
+        }
+      }
+      long long n_map = 0, n_pos_eq = 0, n_no_smp = 0;
+      for (const auto &l : x.inputs.layers)
+        for (std::size_t k = 0; k < l.idx.size(); ++k) {
+          auto it = smp_hit.find(hkey(l.layer, l.idx[k]));
+          if (it == smp_hit.end()) {
+            ++n_no_smp;
+            continue;
+          }
+          ++n_map;
+          n_pos_eq += it->second->x() == l.x[k] && it->second->y() == l.y[k] && it->second->z() == l.z[k];
+        }
+      fprintf(f, "\n=== 3. way 1 against the sample's labels (the same physics event)\n");
+      fprintf(f, "  map (mcHitID = index in pixel layers, %d + index in outer layers): sample hits %lld, %lld outside; "
+              "hits of Hits with a sample hit %lld (positions bitwise equal %lld), without %lld\n",
+              npix, n_smp, n_out, n_map, n_pos_eq, n_no_smp);
+      long long n_s = 0;
+      for (const auto &[k, lab] : smp)
+        n_s += lab >= 0;
+      Counts w1_only, w1_only_prod[4], s_only, both, w1_only_part[kNPart];
+      long long w1_no_smp = 0;
+      for (const auto &[k, sim] : w1) {
+        auto it = smp.find(k);
+        if (it == smp.end()) {
+          ++w1_no_smp;
+          continue;
+        }
+        const int layer = k >> 32, idx = int(std::uint32_t(k));
+        if (it->second >= 0) {
+          add(both, layer, idx);
+        } else {
+          add(w1_only, layer, idx);
+          add(w1_only_prod[prod_of(sim)], layer, idx);
+          add(w1_only_part[part_of(layer)], layer, idx);
+        }
+      }
+      for (const auto &[k, lab] : smp)
+        if (lab >= 0 && !w1.count(k))
+          add(s_only, int(k >> 32), int(std::uint32_t(k)));
+      fprintf(f, "  way 1 labels %zu hits, the sample %lld: %lld more by way 1; way 1 hits without a sample hit %lld\n",
+              w1.size(), n_s, (long long)w1.size() - n_s, w1_no_smp);
+      print_counts_header(f, "hits labelled by");
+      print_counts(f, "way 1 only", w1_only);
+      for (int p = 0; p < 4; ++p)
+        if (w1_only_prod[p].tot())
+          print_counts(f, (std::string("  way 1 only, label: ") + prod_name(p)).c_str(), w1_only_prod[p]);
+      for (int p = 0; p < kNPart; ++p)
+        print_counts(f, (std::string("  way 1 only, ") + kPartName[p]).c_str(), w1_only_part[p]);
+      print_counts(f, "the sample only", s_only);
+      print_counts(f, "both", both);
+    } else {
+      fprintf(f, "\n=== 3. way 1 against the sample: %s\n", sample ? "no inputs (Hits) in the file" : "no sample given");
+    }
+
+    // ---- 4. mkFit's picks.
+    {
+      fprintf(f, "\n=== 4. mkFit's picks on the classes (the trace's mc_match is way 1's, after the rule)\n");
+      Counts acc[3], acc_mc[3];
+      long long n_hm = 0;
+      for (const TrHitMatch &m : ev.trHitMatches_) {
+        if (m.kalman_id < 0 || m.kalman_id >= (int)ev.trKalmanUpdates_.size() || !ev.trKalmanUpdates_[m.kalman_id].accepted)
+          continue;
+        ++n_hm;
+        int stage = -1;
+        if (m.state_id >= 0 && m.state_id < (int)ev.trCandStates_.size()) {
+          const int sid = ev.trCandStates_[m.state_id].stage_id;
+          if (sid >= 0 && sid < (int)ev.trCandStages_.size())
+            stage = ev.trCandStages_[sid].stage;
+        }
+        const int si = stage == 0 ? 0 : stage == 2 ? 1 : 2;
+        add(acc[si], m.layer, m.hit);
+        if (m.mc_match)
+          add(acc_mc[si], m.layer, m.hit);
+      }
+      fprintf(f, "  accepted hit matches (TrKalmanUpdate::accepted through kalman_id): %lld\n", n_hm);
+      print_counts_header(f, "accepted hit matches");
+      const char *sn[3] = {"forward search", "backward search", "other stage"};
+      for (int s = 0; s < 3; ++s)
+        if (acc[s].tot()) {
+          print_counts(f, sn[s], acc[s]);
+          print_counts(f, (std::string(sn[s]) + ", mc_match").c_str(), acc_mc[s]);
+        }
+      Counts bk, bk_sim;
+      for (const TrBkFitUpdate &u : ev.trBkFitUpdates_) {
+        add(bk, u.layer, u.hit);
+        if (u.mc_track_id >= 0)
+          add(bk_sim, u.layer, u.hit);
+      }
+      print_counts(f, "backward fit updates", bk);
+      print_counts(f, "backward fit updates, with a sim", bk_sim);
+    }
+
+    // ---- 5. The reco-to-sim association under the loaded truth.
+    {
+      fprintf(f, "\n=== 5. output tracks and sim tracks under the loaded truth (rule %d)\n", rule);
+      // The MTV-like rule as --mtv-like-val sets it (mkFit.cc): 75 % of all hits, no minimum track length.
+      const bool save_mtv = Config::mtvLikeValidation;
+      const int save_min_hits = Config::nMinFoundHits, save_min_lay = Config::cmsSelMinLayers;
+      std::vector<int> sims[2];
+      for (int mtv = 0; mtv < 2; ++mtv) {
+        Config::mtvLikeValidation = mtv;
+        Config::nMinFoundHits = mtv ? 0 : save_min_hits;
+        Config::cmsSelMinLayers = mtv ? 0 : save_min_lay;
+        sims[mtv] = track_sims(ev);
+      }
+      Config::mtvLikeValidation = save_mtv;
+      Config::nMinFoundHits = save_min_hits;
+      Config::cmsSelMinLayers = save_min_lay;
+
+      for (int mtv = 0; mtv < 2; ++mtv) {
+        const std::vector<int> &ts = sims[mtv];
+        // A fake: the default rule, any track without a sim track (TrackExtra's codes < 0: also too short, not
+        // findable, duplicate); the MTV-like rule, the probes' fake (code -1 or -5 to -9: no sim track by the hits).
+        long long n_trk = ts.size(), n_fake = 0, n_sel = 0, n_sel_fake = 0;
+        std::vector<int> n_assoc(ev.simTracks_.size(), 0);
+        for (std::size_t i = 0; i < ts.size(); ++i) {
+          const Track &t = ev.candidateTracks_[i];
+          const bool sel = t.pT() > 0.9f && std::abs(t.momEta()) < 2.5f;
+          const bool fake = mtv ? (ts[i] == -1 || (ts[i] <= -5 && ts[i] >= -9)) : ts[i] < 0;
+          n_fake += fake;
+          n_sel += sel;
+          n_sel_fake += sel && fake;
+          if (ts[i] >= 0 && ts[i] < (int)n_assoc.size())
+            ++n_assoc[ts[i]];
+        }
+        // AnRun::RunSimTrackEfficiency()'s selection.
+        long long s_sel = 0, s_found = 0, s_dup = 0;
+        for (std::size_t s = 0; s < ev.simTracks_.size(); ++s) {
+          const Track &t = ev.simTracks_[s];
+          const float aeta = std::abs(t.momEta());
+          const bool central = std::sqrt(t.x() * t.x() + t.y() * t.y()) < 3.5f && std::abs(t.z()) < 30.0f;
+          const bool sel = t.isFindable() && central && t.nUniqueLayers() >= 4 && aeta < 3.0f && t.pT() > 0.2f &&
+                           t.pT() > 0.9f && aeta < 2.5f;
+          if (!sel)
+            continue;
+          ++s_sel;
+          s_found += n_assoc[s] > 0;
+          s_dup += n_assoc[s] > 1;
+        }
+        fprintf(f, "  %s: output tracks %lld, without a sim track (fake) %lld (%.2f%%); with pT > 0.9, |eta| < 2.5: "
+                "%lld, fake %lld (%.2f%%); sim tracks selected %lld, found %lld (%.2f%%), with more than one track "
+                "%lld\n",
+                mtv ? "MTV-like rule (75 % of all hits, no minimum length; fake: no sim track by the hits)"
+                    : "default rule (50 % of the hits beyond the seed, at least Config::nMinFoundHits; fake: any "
+                      "track without a sim track)",
+                n_trk,
+                n_fake, n_trk ? 100. * n_fake / n_trk : 0., n_sel, n_sel_fake, n_sel ? 100. * n_sel_fake / n_sel : 0.,
+                s_sel, s_found, s_sel ? 100. * s_found / s_sel : 0., s_dup);
+      }
+
+      // The output tracks' hits on the classes; a hit "of the track's sim" when its label (loaded truth) is the
+      // track's sim track by the default rule.
+      Counts hits_all, hits_own_sim;
+      for (std::size_t i = 0; i < ev.candidateTracks_.size(); ++i) {
+        const Track &t = ev.candidateTracks_[i];
+        for (int h = 0; h < t.nTotalHits(); ++h) {
+          const int lyr = t.getHitLyr(h), idx = t.getHitIdx(h);
+          if (lyr < 0 || idx < 0)
+            continue;
+          add(hits_all, lyr, idx);
+          const int lab = ev.simHitsInfo_[ev.layerHits_[lyr][idx].mcHitID()].mcTrackID();
+          if (sims[0][i] >= 0 && lab == sims[0][i])
+            add(hits_own_sim, lyr, idx);
+        }
+      }
+      print_counts_header(f, "output tracks' hits");
+      print_counts(f, "all", hits_all);
+      print_counts(f, "with the label of the track's sim", hits_own_sim);
+
+      // One line per output track, for comparing two rules.
+      fprintf(f, "\n=== 5b. per output track: idx label n_found code(default) code(MTV-like) hits_secondary "
+              "(TrackExtra::mcTrackID(): the sim track, or a negative code)\n");
+      for (std::size_t i = 0; i < ev.candidateTracks_.size(); ++i) {
+        const Track &t = ev.candidateTracks_[i];
+        int n_sec = 0;
+        for (int h = 0; h < t.nTotalHits(); ++h) {
+          const int lyr = t.getHitLyr(h), idx = t.getHitIdx(h);
+          if (lyr >= 0 && idx >= 0)
+            n_sec += col_of(lyr, idx) == kColSec;
+        }
+        fprintf(f, "TRK %zu %d %d %d %d %d\n", i, t.label(), t.nFoundHits(), sims[0][i], sims[1][i], n_sec);
+      }
+    }
+  }
+
+}  // namespace mkfit
