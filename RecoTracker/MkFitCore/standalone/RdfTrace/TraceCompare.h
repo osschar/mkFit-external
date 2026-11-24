@@ -22,6 +22,14 @@
 // matches give back (the state on the module plane minus the residual, in the
 // module frame of the mapped hit).
 //
+// When the file has A's hits (the Hits RNTuple of MkFitTraceInputs), the map is
+// built from them instead: each A hit goes to the nearest B hit of the same
+// layer and module (detIDinLayer), within 10 um. That map is used for the rest
+// of the comparison, and is compared with the mcHitID map above, hit by hit;
+// the positions, covariances and packed data of the mapped hits are compared
+// directly, and so are the beam spot, the dead bins and the geometry (A's md5
+// against this run's).
+//
 // Then the seeds (matched by their mapped hits; starting states), the search of
 // each matched seed (stages, states, layer searches, hit matches by mapped hit,
 // Kalman and backward-fit updates; the first difference), the output tracks, and
@@ -54,8 +62,10 @@ namespace mkfit {
 
   // in, tracks with A's hit indices (the cluster index), as tracks of B: each hit
   // index replaced by the index of B's hit with that key in the same layer, or -1
-  // when B has none. Returns the number of tracks with such a hit.
-  int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out);
+  // when B has none. With xa that has A's hits, by the map from them (above);
+  // else by B's mcHitID. Returns the number of tracks with such a hit.
+  int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out,
+                                    const TraceFileExtras *xa = nullptr);
 
 }  // namespace mkfit
 

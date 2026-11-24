@@ -256,13 +256,19 @@ namespace mkfit {
     // their truth (apply_trace_truth()) and each Event is left as
     // ProcessEventStd() leaves it; digest_truth_fname then gets the digest of the
     // records with the truth. What needs seed tracks or sim truth the file lacks
-    // is skipped; the log says what.
+    // is skipped; the log says what. When the file has mkFit's inputs (Hits,
+    // Inputs, Geometry), the Events get the hits and the beam spot, and the log
+    // says per event what the inputs are and whether the file's geometry is the
+    // one this run has (Config::TrkInfo, by md5). Each loaded Event's hits are
+    // printed as a "TRACEFILE hits" line (trace_file_hits_digest()).
     void TraceReadFile(const char *fname, const char *digest_fname = nullptr, const char *prefix = "mkfit-tracefile",
                        const char *digest_truth_fname = nullptr);
     // TraceWriteFile() runs the traced search over the range as TraceDigest()
     // does and writes the trace into the trace file fname (none if nullptr), with
     // run 1, lumi 1, event = evtID and module "mkFit", and with each event's
-    // seeds, tracks and truth (trace_file_extras_of()). digest_fname: the digest
+    // seeds, tracks, truth and inputs (trace_file_extras_of(); the geometry once,
+    // trace_file_geometry_of_config()), and prints each event's hits as a
+    // "TRACEFILE hits" line, as TraceReadFile() does. digest_fname: the digest
     // of the events in memory, as MKFITTRACE lines. With a prefix, the analyses of
     // TraceReadFile() over the events in memory, using only the parts in
     // content_mask (AnRun::Content_e): 0 makes AnRun see what it sees in the
@@ -283,6 +289,12 @@ namespace mkfit {
     // by their sim track.
     void TraceCompareFile(const char *fname, int file_event = 0, const char *prefix = "trace-compare",
                           int n_detail = 10, int seed_mode = 0);
+    // TraceFileWriteGeometry() writes the geometry the trace file fname carries (its
+    // Geometry entry number i, in file order) into out_bin, a file that
+    // TrackerInfo::read_bin_file() reads (a standalone takes it as the .bin of a
+    // --geom name), and prints its md5, its stamp and whether it is the
+    // geometry of this run. Returns false when the file has no such entry.
+    bool TraceFileWriteGeometry(const char *fname, const char *out_bin, int i = 0);
 
     // Where ProcessEventStd()'s trace gets its truth (TraceTruthSource in
     // MkFitCore's TraceStore.h): 0 from the Event while the hooks record (the

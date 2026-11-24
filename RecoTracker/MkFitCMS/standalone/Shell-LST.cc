@@ -1082,16 +1082,52 @@ namespace mkfit {
     // (apply_trace_truth()) and the Event is left as ProcessEventStd() leaves it; without, the records stay as loaded.
     std::vector<TraceFileExtras> extras;
     const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras);
-    printf("Shell::TraceReadFile: tracks %s (%d events), truth %s (%d events, %lld entries without an event) in %.2f s\n",
+    printf("Shell::TraceReadFile: tracks %s (%d events), truth %s (%d events), inputs %s (%d events with hits, %d with "
+           "inputs); %lld entries without an event; in %.2f s\n",
            xi.file_has_tracks ? "in the file" : "not in the file", xi.n_with_tracks,
-           xi.file_has_truth ? "in the file" : "not in the file", xi.n_with_truth, xi.n_orphans, xi.seconds);
+           xi.file_has_truth ? "in the file" : "not in the file", xi.n_with_truth,
+           xi.file_has_inputs ? "in the file" : "not in the file", xi.n_with_hits, xi.n_with_inputs, xi.n_orphans,
+           xi.seconds);
+    // The geometries the file carries, against the one of this run.
+    const TraceFileGeometry geom_here = trace_file_geometry_of_config();
+    {
+      const std::vector<TraceFileGeometry> geoms = trace_file_geometries(fname);
+      if (geoms.empty())
+        printf("Shell::TraceReadFile: no geometry in the file; this run's: md5 %s, stamp '%s'\n", geom_here.md5.c_str(),
+               geom_here.version.c_str());
+      for (int g = 0; g < (int) geoms.size(); ++g)
+        printf("Shell::TraceReadFile: geometry %d: md5 %s (of its bytes: %s), stamp '%s', %zu bytes; this run's: md5 %s, "
+               "stamp '%s': %s\n",
+               g, geoms[g].md5.c_str(), trace_file_md5(geoms[g].bin).c_str(), geoms[g].version.c_str(),
+               geoms[g].bin.size(), geom_here.md5.c_str(), geom_here.version.c_str(),
+               geoms[g].md5 == geom_here.md5 ? "the same" : "DIFFERENT");
+    }
     const int n_layers = Config::TrkInfo.n_layers();
-    std::vector<std::string> ev_lines;
+    std::vector<std::string> ev_lines, in_lines;
     for (int i = 0; i < (int) evs.size(); ++i) {
       Event &ev = *evs[i];
       TraceFileExtras &x = extras[i];
       trace_file_set_event(ev, x, n_layers);
+      printf("TRACEFILE hits %s %s\n", fevs[i].key_string().c_str(), trace_file_hits_digest(ev).c_str());
       char buf[1024];
+      if (x.has_inputs) {
+        long long n_hits = 0;
+        int n_lay = 0;
+        for (const auto &l : x.inputs.layers) {
+          n_hits += l.idx.size();
+          n_lay += !l.idx.empty();
+        }
+        const BeamSpot &b = x.inputs.beam_spot;
+        snprintf(buf, sizeof(buf),
+                 "inputs: hits %lld in %d layers (index spaces: pixel %d, outer %d); beam spot x %.9g y %.9g z %.9g "
+                 "sigma_z %.9g width_x %.9g width_y %.9g dxdz %.9g dydz %.9g; dead bins %zu; geometry md5 %s ('%s', %s)",
+                 n_hits, n_lay, x.inputs.n_hits_pixel, x.inputs.n_hits_outer, b.x, b.y, b.z, b.sigmaZ, b.beamWidthX,
+                 b.beamWidthY, b.dxdz, b.dydz, x.inputs.dead_layer.size(), x.inputs.geom_md5.c_str(),
+                 x.inputs.geom_version.c_str(), x.inputs.geom_md5 == geom_here.md5 ? "this run's" : "NOT this run's");
+      } else {
+        snprintf(buf, sizeof(buf), "inputs: none%s", x.has_hits ? " (hits only)" : "");
+      }
+      in_lines.push_back(buf);
       if (!x.has_truth) {
         snprintf(buf, sizeof(buf), "seeds %s, no truth", x.has_seeds ? "loaded" : "absent");
         ev_lines.push_back(buf);
@@ -1162,6 +1198,7 @@ namespace mkfit {
       an_printf("### trace file event %d: %s seeds_in=%d seeds=%d tracks=%d records=%lld\n", i + 1,
                 fevs[i].key_string().c_str(), fevs[i].n_seeds_in, fevs[i].n_seeds, fevs[i].n_tracks, n);
       an_printf("### trace file event %d: %s\n", i + 1, ev_lines[i].c_str());
+      an_printf("### trace file event %d: %s\n", i + 1, in_lines[i].c_str());
     }
     std::vector<const Event *> ev_vec(evs.begin(), evs.end());
     ar->SetupRdfEvent(ev_vec);
@@ -1199,8 +1236,11 @@ namespace mkfit {
     }
     {
       std::unique_ptr<TraceFileWriter> w;
-      if (fname)
+      TraceFileGeometry geom;
+      if (fname) {
         w = std::make_unique<TraceFileWriter>(fname);
+        geom = trace_file_geometry_of_config();
+      }
       const auto t0 = std::chrono::steady_clock::now();
       long long n_rec = 0;
       for (const Event *ev : ev_vec) {
@@ -1217,7 +1257,9 @@ namespace mkfit {
         if (w) {
           const TraceFileExtras x = trace_file_extras_of(*ev);
           fe.pass = w->write(*ev, fe, &x);
+          w->write_geometry(fe, geom);
         }
+        printf("TRACEFILE hits %s %s\n", fe.key_string().c_str(), trace_file_hits_digest(*ev).c_str());
         if (df)
           trace_digest::print_mkfittrace(df, *ev, fe.key_string().c_str());
         n_rec += ev->trCandMetas_.size() + ev->trCandStages_.size() + ev->trCandStates_.size() +
@@ -1277,7 +1319,8 @@ namespace mkfit {
     Event *B = nullptr;
     if (seed_mode == 1) {
       GoToEvent(ev_first);
-      const int n_bad = trace_compare_map_tracks_to_b(extras[file_event].seeds, *m_ctx.ev, m_ctx.seeds);
+      const int n_bad =
+          trace_compare_map_tracks_to_b(extras[file_event].seeds, *m_ctx.ev, m_ctx.seeds, &extras[file_event]);
       printf("Shell::TraceCompareFile: %d seeds from the file, %d with a hit this event lacks\n",
              (int) m_ctx.seeds.size(), n_bad);
       if (n_bad > 0)
@@ -1311,6 +1354,28 @@ namespace mkfit {
     trace_compare_same_event(A, extras[file_event], *B, opt);
 
     delete B;
+  }
+
+  bool Shell::TraceFileWriteGeometry(const char *fname, const char *out_bin, int i) {
+    const std::vector<TraceFileGeometry> geoms = trace_file_geometries(fname);
+    if (i < 0 || i >= (int) geoms.size()) {
+      printf("Shell::TraceFileWriteGeometry: %s has %zu geometries, no number %d\n", fname, geoms.size(), i);
+      return false;
+    }
+    const TraceFileGeometry &g = geoms[i];
+    FILE *f = fopen(out_bin, "wb");
+    if (f == nullptr)
+      throw std::runtime_error(std::string("Shell::TraceFileWriteGeometry: can not open ") + out_bin);
+    const bool ok = fwrite(g.bin.data(), 1, g.bin.size(), f) == g.bin.size();
+    fclose(f);
+    if (!ok)
+      throw std::runtime_error(std::string("Shell::TraceFileWriteGeometry: can not write ") + out_bin);
+    const TraceFileGeometry here = trace_file_geometry_of_config();
+    printf("Shell::TraceFileWriteGeometry: %s: geometry %d of %zu, stamp '%s', %zu bytes, md5 %s (of its bytes: %s), "
+           "written to %s; this run's geometry: md5 %s, stamp '%s': %s\n",
+           fname, i, geoms.size(), g.version.c_str(), g.bin.size(), g.md5.c_str(), trace_file_md5(g.bin).c_str(),
+           out_bin, here.md5.c_str(), here.version.c_str(), g.md5 == here.md5 ? "the same" : "different");
+    return true;
   }
 #endif
 

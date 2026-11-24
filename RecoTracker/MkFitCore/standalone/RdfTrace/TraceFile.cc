@@ -2,6 +2,10 @@
 
 #include "RecoTracker/MkFitCore/standalone/Event.h"
 
+#include "RecoTracker/MkFitCore/interface/Config.h"
+#include "RecoTracker/MkFitCore/interface/HitStructures.h"
+#include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
+
 #include "ROOT/RNTupleModel.hxx"
 #include "ROOT/RNTupleReader.hxx"
 #include "ROOT/RNTupleWriteOptions.hxx"
@@ -9,14 +13,20 @@
 #include "TDirectory.h"
 #include "TFile.h"
 #include "TKey.h"
+#include "TMD5.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <tuple>
+#include <unistd.h>
 
 namespace mkfit {
 
@@ -199,6 +209,129 @@ namespace mkfit {
       }
     };
 
+    // Hits, Inputs and Geometry. Names, types and descriptions as in CMSSW's TraceRNTupleWriter.
+    struct HitsTuple {
+      KeyFields key;
+      std::shared_ptr<std::int32_t> layer, n_hits;
+      std::shared_ptr<std::vector<std::int32_t>> idx;
+      std::shared_ptr<std::vector<float>> x, y, z;
+      std::shared_ptr<std::vector<std::array<float, 6>>> err;
+      std::shared_ptr<std::vector<std::uint32_t>> detid;
+      std::shared_ptr<std::vector<std::uint16_t>> det_in_layer, charge_pcm;
+      std::shared_ptr<std::vector<std::uint8_t>> span_rows, span_cols;
+      std::unique_ptr<ROOT::RNTupleWriter> writer;
+
+      void open(TDirectory &dir) {
+        auto model = ROOT::RNTupleModel::Create();
+        key.make(*model);
+        layer = model->MakeField<std::int32_t>("layer");
+        n_hits = model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        idx = model->MakeField<std::vector<std::int32_t>>(
+            "idx", "the hit's index as the records use it, the cluster's index in its cluster collection");
+        x = model->MakeField<std::vector<float>>("x", "Hit::x()");
+        y = model->MakeField<std::vector<float>>("y", "Hit::y()");
+        z = model->MakeField<std::vector<float>>("z", "Hit::z()");
+        err = model->MakeField<std::vector<std::array<float, 6>>>(
+            "err", "Hit::errArray(), the symmetric 3x3 covariance: xx, xy, yy, xz, yz, zz");
+        detid = model->MakeField<std::vector<std::uint32_t>>("detid", "the CMSSW DetId of the hit's module");
+        det_in_layer = model->MakeField<std::vector<std::uint16_t>>("det_in_layer", "Hit::detIDinLayer()");
+        charge_pcm = model->MakeField<std::vector<std::uint16_t>>("charge_pcm", "Hit::chargePerCM()");
+        span_rows = model->MakeField<std::vector<std::uint8_t>>("span_rows", "Hit::spanRows()");
+        span_cols = model->MakeField<std::vector<std::uint8_t>>("span_cols", "Hit::spanCols()");
+        writer = ROOT::RNTupleWriter::Append(std::move(model), "Hits", dir, write_options());
+      }
+      void fill(const TraceFileEvent &ev, int p, const std::vector<TraceFileInputs::LayerHits> &v) {
+        key.set(ev, p);
+        for (const auto &l : v) {
+          *layer = l.layer;
+          *n_hits = l.n_hits;
+          idx->assign(l.idx.begin(), l.idx.end());
+          *x = l.x;
+          *y = l.y;
+          *z = l.z;
+          *err = l.err;
+          *detid = l.detid;
+          *det_in_layer = l.det_in_layer;
+          *charge_pcm = l.charge_pcm;
+          *span_rows = l.span_rows;
+          *span_cols = l.span_cols;
+          writer->Fill();
+        }
+      }
+    };
+
+    const std::array<const char *, 8> kBsNames{
+        {"bs_x", "bs_y", "bs_z", "bs_sigma_z", "bs_width_x", "bs_width_y", "bs_dxdz", "bs_dydz"}};
+
+    struct InputsTuple {
+      KeyFields key;
+      std::shared_ptr<float> bs[8];
+      std::shared_ptr<std::int32_t> n_hits_pixel, n_hits_outer, n_phi_bins;
+      std::shared_ptr<std::vector<std::int32_t>> dead_layer, dead_q_bin, dead_phi_bin;
+      std::shared_ptr<std::string> geom_md5, geom_version;
+      std::unique_ptr<ROOT::RNTupleWriter> writer;
+
+      void open(TDirectory &dir) {
+        auto model = ROOT::RNTupleModel::Create();
+        key.make(*model);
+        for (int i = 0; i < 8; ++i)
+          bs[i] = model->MakeField<float>(kBsNames[i], "the beam spot of mkFit's EventOfHits (mkfit::BeamSpot)");
+        n_hits_pixel =
+            model->MakeField<std::int32_t>("n_hits_pixel", "size of the pixel hit vector, the pixel layers' index space");
+        n_hits_outer = model->MakeField<std::int32_t>(
+            "n_hits_outer", "size of the outer-tracker hit vector, the outer layers' index space");
+        n_phi_bins = model->MakeField<std::int32_t>("n_phi_bins", "phi bins of a LayerOfHits");
+        dead_layer =
+            model->MakeField<std::vector<std::int32_t>>("dead_layer", "the layer of each dead bin of the EventOfHits");
+        dead_q_bin = model->MakeField<std::vector<std::int32_t>>("dead_q_bin", "its q bin");
+        dead_phi_bin = model->MakeField<std::vector<std::int32_t>>("dead_phi_bin", "its phi bin");
+        geom_md5 =
+            model->MakeField<std::string>("geom_md5", "md5 of TrackerInfo::write_bin_file() of the job's TrackerInfo");
+        geom_version = model->MakeField<std::string>("geom_version", "the stamp written into that file");
+        writer = ROOT::RNTupleWriter::Append(std::move(model), "Inputs", dir, write_options());
+      }
+      void fill(const TraceFileEvent &ev, int p, const TraceFileInputs &in) {
+        key.set(ev, p);
+        const BeamSpot &b = in.beam_spot;
+        const float v[8] = {b.x, b.y, b.z, b.sigmaZ, b.beamWidthX, b.beamWidthY, b.dxdz, b.dydz};
+        for (int i = 0; i < 8; ++i)
+          *bs[i] = v[i];
+        *n_hits_pixel = in.n_hits_pixel;
+        *n_hits_outer = in.n_hits_outer;
+        *n_phi_bins = in.n_phi_bins;
+        dead_layer->assign(in.dead_layer.begin(), in.dead_layer.end());
+        dead_q_bin->assign(in.dead_q_bin.begin(), in.dead_q_bin.end());
+        dead_phi_bin->assign(in.dead_phi_bin.begin(), in.dead_phi_bin.end());
+        *geom_md5 = in.geom_md5;
+        *geom_version = in.geom_version;
+        writer->Fill();
+      }
+    };
+
+    struct GeometryTuple {
+      KeyFields key;
+      std::shared_ptr<std::string> md5, version;
+      std::shared_ptr<std::vector<std::uint8_t>> bin;
+      std::unique_ptr<ROOT::RNTupleWriter> writer;
+
+      void open(TDirectory &dir) {
+        auto model = ROOT::RNTupleModel::Create();
+        key.make(*model);
+        md5 = model->MakeField<std::string>("md5", "md5 of bin");
+        version = model->MakeField<std::string>("version", "the stamp in the file's header");
+        bin = model->MakeField<std::vector<std::uint8_t>>(
+            "bin", "the file TrackerInfo::write_bin_file() writes, which TrackerInfo::read_bin_file() reads");
+        writer = ROOT::RNTupleWriter::Append(std::move(model), "Geometry", dir, write_options());
+      }
+      void fill(const TraceFileEvent &ev, int p, const TraceFileGeometry &g) {
+        key.set(ev, p);
+        *md5 = g.md5;
+        *version = g.version;
+        *bin = g.bin;
+        writer->Fill();
+      }
+    };
+
   }  // namespace
 
   std::string TraceFileEvent::key_string() const {
@@ -231,8 +364,13 @@ namespace mkfit {
     TrackTuple seeds, tracks, simTracks;
     TruthHitsTuple truthHits;
     TruthSeedsTuple truthSeeds;
+    HitsTuple hits;
+    InputsTuple inputs;
+    GeometryTuple geometry;
 
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> passes, truthPasses;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> passes, truthPasses,
+        inputPasses;
+    std::set<std::string> geomMd5s;
   };
 
   TraceFileWriter::TraceFileWriter(const std::string &fname) : m_impl(std::make_unique<Impl>()) {
@@ -266,6 +404,9 @@ namespace mkfit {
     m_impl->truthHits.open(dir);
     m_impl->simTracks.open("SimTracks", "the sim track's index, also its label", dir);
     m_impl->truthSeeds.open(dir);
+    m_impl->hits.open(dir);
+    m_impl->inputs.open(dir);
+    m_impl->geometry.open(dir);
   }
 
   TraceFileWriter::~TraceFileWriter() { close(); }
@@ -312,7 +453,26 @@ namespace mkfit {
       I.simTracks.fill(ev, tp, x->truth.simTracks);
       I.truthSeeds.fill(ev, tp, x->truth.seeds);
     }
+    if (x && (x->has_hits || x->has_inputs)) {
+      const int ip = I.inputPasses[{ev.run, ev.lumi, ev.event, ev.module}]++;
+      if (x->has_hits)
+        I.hits.fill(ev, ip, x->inputs.layers);
+      if (x->has_inputs)
+        I.inputs.fill(ev, ip, x->inputs);
+    }
     return p;
+  }
+
+  void TraceFileWriter::write_geometry(const TraceFileEvent &ev, const TraceFileGeometry &geom) {
+    if (!m_impl->file)
+      throw std::runtime_error("TraceFileWriter::write_geometry after close");
+    Impl &I = *m_impl;
+    if (!I.geomMd5s.insert(geom.md5).second)
+      return;
+    TDirectory::TContext context;
+    // As CMSSW's writer: keyed by the event whose inputs brought the geometry, with their pass.
+    auto it = I.inputPasses.find({ev.run, ev.lumi, ev.event, ev.module});
+    I.geometry.fill(ev, it == I.inputPasses.end() ? 0 : it->second - 1, geom);
   }
 
   void TraceFileWriter::close() {
@@ -334,6 +494,9 @@ namespace mkfit {
     I.truthHits.writer.reset();
     I.simTracks.writer.reset();
     I.truthSeeds.writer.reset();
+    I.hits.writer.reset();
+    I.inputs.writer.reset();
+    I.geometry.writer.reset();
     I.file->Close();
     I.file.reset();
   }
@@ -638,26 +801,199 @@ namespace mkfit {
         info.n_with_truth += x.has_truth;
     }
 
+    info.file_has_inputs = file_has_rntuple(*f, "Hits") && file_has_rntuple(*f, "Inputs");
+    if (info.file_has_inputs) {
+      // The inputs' passes are their own; an event takes the inputs of the same pass.
+      {
+        auto reader = ROOT::RNTupleReader::Open("Hits", fname);
+        auto vLayer = reader->GetView<std::int32_t>("layer");
+        auto vNHits = reader->GetView<std::int32_t>("n_hits");
+        auto vIdx = reader->GetView<std::vector<std::int32_t>>("idx");
+        auto vX = reader->GetView<std::vector<float>>("x");
+        auto vY = reader->GetView<std::vector<float>>("y");
+        auto vZ = reader->GetView<std::vector<float>>("z");
+        auto vErr = reader->GetView<std::vector<std::array<float, 6>>>("err");
+        auto vDetId = reader->GetView<std::vector<std::uint32_t>>("detid");
+        auto vDet = reader->GetView<std::vector<std::uint16_t>>("det_in_layer");
+        auto vCharge = reader->GetView<std::vector<std::uint16_t>>("charge_pcm");
+        auto vRows = reader->GetView<std::vector<std::uint8_t>>("span_rows");
+        auto vCols = reader->GetView<std::vector<std::uint8_t>>("span_cols");
+        for_each_row(*reader, "Hits", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+          extras[e].has_hits = true;
+          TraceFileInputs::LayerHits &l = extras[e].inputs.layers.emplace_back();
+          l.layer = vLayer(i);
+          l.n_hits = vNHits(i);
+          const auto &idx = vIdx(i);
+          l.idx.assign(idx.begin(), idx.end());
+          l.x = vX(i);
+          l.y = vY(i);
+          l.z = vZ(i);
+          l.err = vErr(i);
+          l.detid = vDetId(i);
+          l.det_in_layer = vDet(i);
+          l.charge_pcm = vCharge(i);
+          l.span_rows = vRows(i);
+          l.span_cols = vCols(i);
+          const std::size_t n = l.idx.size();
+          for (std::size_t s : {l.x.size(), l.y.size(), l.z.size(), l.err.size(), l.detid.size(), l.det_in_layer.size(),
+                                l.charge_pcm.size(), l.span_rows.size(), l.span_cols.size()})
+            if (s != n)
+              throw std::runtime_error("trace_file_load_extras: a Hits entry with fields of different lengths");
+        });
+      }
+      {
+        auto reader = ROOT::RNTupleReader::Open("Inputs", fname);
+        std::vector<ROOT::RNTupleView<float>> vBs;
+        for (const char *n : kBsNames)
+          vBs.push_back(reader->GetView<float>(n));
+        auto vPix = reader->GetView<std::int32_t>("n_hits_pixel");
+        auto vOut = reader->GetView<std::int32_t>("n_hits_outer");
+        auto vNPhi = reader->GetView<std::int32_t>("n_phi_bins");
+        auto vDL = reader->GetView<std::vector<std::int32_t>>("dead_layer");
+        auto vDQ = reader->GetView<std::vector<std::int32_t>>("dead_q_bin");
+        auto vDP = reader->GetView<std::vector<std::int32_t>>("dead_phi_bin");
+        auto vMd5 = reader->GetView<std::string>("geom_md5");
+        auto vVer = reader->GetView<std::string>("geom_version");
+        for_each_row(*reader, "Inputs", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+          TraceFileExtras &x = extras[e];
+          x.has_inputs = true;
+          TraceFileInputs &in = x.inputs;
+          in.beam_spot = BeamSpot(vBs[0](i), vBs[1](i), vBs[2](i), vBs[3](i), vBs[4](i), vBs[5](i), vBs[6](i), vBs[7](i));
+          in.n_hits_pixel = vPix(i);
+          in.n_hits_outer = vOut(i);
+          in.n_phi_bins = vNPhi(i);
+          const auto &dl = vDL(i), &dq = vDQ(i), &dp = vDP(i);
+          in.dead_layer.assign(dl.begin(), dl.end());
+          in.dead_q_bin.assign(dq.begin(), dq.end());
+          in.dead_phi_bin.assign(dp.begin(), dp.end());
+          in.geom_md5 = vMd5(i);
+          in.geom_version = vVer(i);
+        });
+      }
+      for (const TraceFileExtras &x : extras) {
+        info.n_with_hits += x.has_hits;
+        info.n_with_inputs += x.has_inputs;
+      }
+    }
+
     info.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return info;
+  }
+
+  std::vector<TraceFileGeometry> trace_file_geometries(const std::string &fname) {
+    std::vector<TraceFileGeometry> geoms;
+    {
+      std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
+      if (!f || f->IsZombie())
+        throw std::runtime_error("trace_file_geometries: cannot open " + fname);
+      if (!file_has_rntuple(*f, "Geometry"))
+        return geoms;
+    }
+    auto reader = ROOT::RNTupleReader::Open("Geometry", fname);
+    auto vMd5 = reader->GetView<std::string>("md5");
+    auto vVer = reader->GetView<std::string>("version");
+    auto vBin = reader->GetView<std::vector<std::uint8_t>>("bin");
+    for (auto i : reader->GetEntryRange()) {
+      TraceFileGeometry &g = geoms.emplace_back();
+      g.md5 = vMd5(i);
+      g.version = vVer(i);
+      g.bin = vBin(i);
+    }
+    return geoms;
+  }
+
+  std::string trace_file_md5(const std::vector<std::uint8_t> &bytes) {
+    TMD5 m;
+    m.Update(bytes.data(), bytes.size());
+    m.Final();
+    return m.AsString();
+  }
+
+  TraceFileGeometry trace_file_geometry_of_config() {
+    TraceFileGeometry g;
+    g.version = Config::TrkInfo.geom_version();
+    // TrackerInfo writes only into a file: a temporary one, read back and removed.
+    char tmpl[] = "/tmp/mkfit-trace-geom-XXXXXX";
+    const int fd = mkstemp(tmpl);
+    if (fd < 0)
+      throw std::runtime_error("trace_file_geometry_of_config: cannot create a temporary file");
+    ::close(fd);
+    try {
+      Config::TrkInfo.write_bin_file(tmpl, g.version);
+      std::ifstream in(tmpl, std::ios::binary);
+      g.bin.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    } catch (...) {
+      std::remove(tmpl);
+      throw;
+    }
+    std::remove(tmpl);
+    g.md5 = trace_file_md5(g.bin);
+    return g;
+  }
+
+  Hit TraceFileInputs::make_hit(const LayerHits &lr, int k, bool is_pixel, int mc_hit_id) const {
+    SMatrixSym33 err;
+    float *a = err.Array();
+    for (int i = 0; i < 6; ++i)
+      a[i] = lr.err[k][i];
+    Hit h(SVector3(lr.x[k], lr.y[k], lr.z[k]), err, mc_hit_id);
+    if (is_pixel)
+      h.setupAsPixel(lr.det_in_layer[k], lr.span_rows[k], lr.span_cols[k]);
+    else
+      h.setupAsStrip(lr.det_in_layer[k], lr.charge_pcm[k], lr.span_rows[k]);
+    return h;
+  }
+
+  std::string trace_file_hits_digest(const Event &ev) {
+    // FNV-1a over the bytes of each hit's fields.
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    auto add = [&](const void *p, std::size_t n) {
+      const unsigned char *c = static_cast<const unsigned char *>(p);
+      for (std::size_t i = 0; i < n; ++i) {
+        h ^= c[i];
+        h *= 0x100000001b3ull;
+      }
+    };
+    long long n = 0;
+    for (int l = 0; l < (int)ev.layerHits_.size(); ++l) {
+      for (int i = 0; i < (int)ev.layerHits_[l].size(); ++i) {
+        const Hit &hit = ev.layerHits_[l][i];
+        const unsigned int packed[4] = {hit.detIDinLayer(), hit.chargePerCM(), hit.spanRows(), hit.spanCols()};
+        add(&l, sizeof(l));
+        add(&i, sizeof(i));
+        add(hit.posArray(), 3 * sizeof(float));
+        add(hit.errArray(), 6 * sizeof(float));
+        add(packed, sizeof(packed));
+        ++n;
+      }
+    }
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "hits=%lld hash=%016llx", n, (unsigned long long)h);
+    return buf;
   }
 
   void trace_file_set_event(Event &ev, TraceFileExtras &x, int n_layers) {
     ev.seedTracks_ = x.seeds;
     ev.candidateTracks_ = x.tracks;
-    if (!x.has_truth) {
+    if (x.has_inputs)
+      ev.beamSpot_ = x.inputs.beam_spot;
+    if (!x.has_truth && !x.has_hits) {
       ev.trSeeds_ = ev.seedTracks_;
       ev.build_trace_maps();
       return;
     }
 
-    // The index space of each layer: what the truth says, enlarged to every hit index a track or a record holds.
+    // The index space of each layer: what the truth and the hits say, enlarged to every hit index a track or a
+    // record holds.
     std::vector<int> size(n_layers, 0);
     auto need = [&](int lyr, int idx) {
       if (lyr >= 0 && lyr < n_layers && idx >= 0)
         size[lyr] = std::max(size[lyr], idx + 1);
     };
     for (const auto &l : x.truth.layers)
+      if (l.layer >= 0 && l.layer < n_layers)
+        size[l.layer] = std::max(size[l.layer], l.n_hits);
+    for (const auto &l : x.inputs.layers)
       if (l.layer >= 0 && l.layer < n_layers)
         size[l.layer] = std::max(size[l.layer], l.n_hits);
     for (const TrackVec *tv : {&x.seeds, &x.tracks, &x.truth.simTracks})
@@ -672,17 +1008,37 @@ namespace mkfit {
     // A hit without a sim track points at one shared entry with mcTrackID -1; a hit with one at its own entry.
     ev.simHitsInfo_.clear();
     ev.simHitsInfo_.emplace_back(-1, -1, -1, 0);
-    ev.layerHits_.assign(n_layers, HitVec());
+    std::vector<std::vector<int>> mc(n_layers);
     for (int l = 0; l < n_layers; ++l)
-      ev.layerHits_[l].assign(size[l], Hit(SVector3(), SMatrixSym33(), 0));
+      mc[l].assign(size[l], 0);
     for (const auto &l : x.truth.layers) {
       if (l.layer < 0 || l.layer >= n_layers)
         continue;
       for (std::size_t k = 0; k < l.hit.size(); ++k) {
         const int id = ev.simHitsInfo_.size();
         ev.simHitsInfo_.emplace_back(l.sim[k], l.layer, l.hit[k], id);
-        ev.layerHits_[l.layer][l.hit[k]] = Hit(SVector3(), SMatrixSym33(), id);
+        mc[l.layer][l.hit[k]] = id;
       }
+    }
+    // The hits: those of Hits as the writing job had them, an empty Hit at every other index.
+    ev.layerHits_.assign(n_layers, HitVec());
+    for (int l = 0; l < n_layers; ++l) {
+      ev.layerHits_[l].reserve(size[l]);
+      for (int i = 0; i < size[l]; ++i)
+        ev.layerHits_[l].emplace_back(SVector3(), SMatrixSym33(), mc[l][i]);
+    }
+    for (const auto &l : x.inputs.layers) {
+      if (l.layer < 0 || l.layer >= n_layers)
+        continue;
+      const bool pix = l.layer < Config::TrkInfo.n_layers() && Config::TrkInfo[l.layer].is_pixel();
+      for (int k = 0; k < (int)l.idx.size(); ++k)
+        ev.layerHits_[l.layer][l.idx[k]] = x.inputs.make_hit(l, k, pix, mc[l.layer][l.idx[k]]);
+    }
+
+    if (!x.has_truth) {
+      ev.trSeeds_ = ev.seedTracks_;
+      ev.build_trace_maps();
+      return;
     }
     ev.simTracks_ = x.truth.simTracks;
 
@@ -698,6 +1054,42 @@ namespace mkfit {
     x.has_seeds = x.has_tracks = true;
     x.seeds = ev.trSeeds_;
     x.tracks = ev.candidateTracks_;
+
+    // The inputs: every hit of the Event, its beam spot, Config::TrkInfo's md5; the standalone keeps no dead bins
+    // per event.
+    {
+      static const TraceFileGeometry geom = trace_file_geometry_of_config();
+      TraceFileInputs &in = x.inputs;
+      const int n_layers = ev.layerHits_.size();
+      for (int l = 0; l < n_layers; ++l) {
+        const HitVec &hv = ev.layerHits_[l];
+        const LayerInfo &li = Config::TrkInfo[l];
+        (li.is_pixel() ? in.n_hits_pixel : in.n_hits_outer) += hv.size();
+        TraceFileInputs::LayerHits &r = in.layers.emplace_back();
+        r.layer = l;
+        r.n_hits = hv.size();
+        for (int i = 0; i < (int)hv.size(); ++i) {
+          const Hit &h = hv[i];
+          const float *e = h.errArray();
+          r.idx.push_back(i);
+          r.x.push_back(h.x());
+          r.y.push_back(h.y());
+          r.z.push_back(h.z());
+          r.err.push_back({{e[0], e[1], e[2], e[3], e[4], e[5]}});
+          r.detid.push_back((int)h.detIDinLayer() < li.n_modules() ? li.module_info(h.detIDinLayer()).detid : 0);
+          r.det_in_layer.push_back(h.detIDinLayer());
+          r.charge_pcm.push_back(h.chargePerCM());
+          r.span_rows.push_back(h.spanRows());
+          r.span_cols.push_back(h.spanCols());
+        }
+      }
+      in.beam_spot = ev.beamSpot_;
+      in.n_phi_bins = LayerOfHits::axis_phi_t::c_N_end;
+      in.geom_md5 = geom.md5;
+      in.geom_version = geom.version;
+      x.has_hits = x.has_inputs = true;
+    }
+
     x.has_truth = !ev.simTracks_.empty();
     if (!x.has_truth)
       return x;
