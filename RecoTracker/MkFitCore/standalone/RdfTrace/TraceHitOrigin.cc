@@ -23,12 +23,15 @@ namespace mkfit {
 
     std::int64_t hkey(int layer, int idx) { return (std::int64_t(layer) << 32) | std::uint32_t(idx); }
 
+    // A hit's origin; its class is cls_all (signal and pileup), which for a file without the pileup's fields is cls.
     struct Origin {
       int cls = 0;
-      bool sec_only = false;  // class secondary and no own charge
+      bool sec_only = false;  // class secondary and no own charge (signal or pileup)
       int sim = -1;
       float f_own = 0, f_sec = 0, f_pu = 0, f_unm = 0;
-      int pdg = 0, proc = 0;
+      int pdg = 0, proc = 0;  // the largest secondary, signal or pileup
+      float f_pu_own = 0, f_pu_sec = 0, f_pu_unm = 0;
+      int sim_all = -1;
     };
 
     // Column of a hit's class: 0 unlisted (no digi-sim link), 1 + TraceFileHitOrigin::cls.
@@ -120,15 +123,19 @@ namespace mkfit {
       ++n_rows;
       for (std::size_t k = 0; k < l.hit.size(); ++k) {
         Origin &o = origin[hkey(l.layer, l.hit[k])];
-        o.cls = l.cls[k];
-        o.sec_only = l.cls[k] == TraceFileHitOrigin::kSecondary && l.f_own[k] <= 0.f;
+        o.cls = l.cls_all[k];
+        o.sec_only = l.cls_all[k] == TraceFileHitOrigin::kSecondary && l.f_own[k] + l.f_pu_own[k] <= 0.f;
         o.sim = l.sim[k];
         o.f_own = l.f_own[k];
         o.f_sec = l.f_sec[k];
         o.f_pu = l.f_pu[k];
         o.f_unm = l.f_unm[k];
-        o.pdg = l.sec_pdg[k];
-        o.proc = l.sec_proc[k];
+        o.pdg = l.sec_pdg_all[k];
+        o.proc = l.sec_proc_all[k];
+        o.f_pu_own = l.f_pu_own[k];
+        o.f_pu_sec = l.f_pu_sec[k];
+        o.f_pu_unm = l.f_pu_unm[k];
+        o.sim_all = l.sim_all[k];
       }
     }
     auto col_of = [&](int layer, int idx) -> int {
@@ -150,6 +157,10 @@ namespace mkfit {
             rule == 0   ? "the truth as in the file"
             : rule == 1 ? "hits of class secondary have no sim track"
                         : "hits of class secondary without own charge have no sim track");
+    fprintf(f, "### classes: %s\n",
+            x.hit_origin.has_pileup_fields
+                ? "cls_all, over the signal's and the pileup's charge (the file has the pileup's fields)"
+                : "cls, the signal's charge only (the file has no pileup fields; pileup charge is unknown)");
 
     // ---- 1. The table.
     {
@@ -186,6 +197,30 @@ namespace mkfit {
       fprintf(f, "  listed hits, mean fractions: own %.4f secondary %.4f pileup %.4f unmatched %.4f noise %.4f\n",
               s_own / n, s_sec / n, s_pu / n, s_unm / n, 1. - (s_own + s_sec + s_pu + s_unm) / n);
       fprintf(f, "  listed hits with f_sec > 0: %lld, > 0.1: %lld, > 0.5: %lld\n", n_sec0, n_sec01, n_sec05);
+      {
+        double p_own = 0, p_sec = 0, p_unm = 0;
+        long long n_psec0 = 0, n_psec05 = 0, n_sec_pu = 0, n_own_pu = 0, n_sec_cls = 0, n_own_cls = 0;
+        for (const auto &[k, o] : origin) {
+          p_own += o.f_pu_own;
+          p_sec += o.f_pu_sec;
+          p_unm += o.f_pu_unm;
+          n_psec0 += o.f_pu_sec > 0;
+          n_psec05 += o.f_pu_sec > 0.5f;
+          if (o.cls == TraceFileHitOrigin::kSecondary) {
+            ++n_sec_cls;
+            n_sec_pu += o.f_pu_sec > o.f_sec;
+          }
+          if (o.cls == TraceFileHitOrigin::kOwn) {
+            ++n_own_cls;
+            n_own_pu += o.f_pu_own > o.f_own;
+          }
+        }
+        fprintf(f, "  listed hits, the pileup's mean fractions: own %.4f secondary %.4f unmatched %.4f\n", p_own / n,
+                p_sec / n, p_unm / n);
+        fprintf(f, "  listed hits with f_pu_sec > 0: %lld, > 0.5: %lld\n", n_psec0, n_psec05);
+        fprintf(f, "  hits of class secondary %lld, the pileup's secondary charge the larger part %lld; of class own %lld, "
+                "the pileup's own charge the larger part %lld\n", n_sec_cls, n_sec_pu, n_own_cls, n_own_pu);
+      }
       std::vector<std::pair<long long, std::pair<int, int>>> tv;
       for (const auto &[k, v] : types)
         tv.push_back({v, k});
@@ -208,6 +243,8 @@ namespace mkfit {
       fprintf(f, "\n=== 2. way 1 (TruthHits): %zu hits with a sim track, by the class of their charge\n", w1.size());
       Counts all, by_prod[4], by_part[kNPart];
       long long eq = 0, ne = 0, none = 0;
+      // sim_all against way 1's label, for the hits of class own or secondary, by the label's production type.
+      long long eq_all[4] = {0, 0, 0, 0}, ne_all[4] = {0, 0, 0, 0}, none_all[4] = {0, 0, 0, 0};
       for (const auto &[k, sim] : w1) {
         const int layer = k >> 32, idx = int(std::uint32_t(k));
         const int c = col_of(layer, idx);
@@ -217,6 +254,10 @@ namespace mkfit {
         if (prod_of(sim) == 1 && (c == 2 || c == 3)) {
           const int os = origin.at(k).sim;
           (os < 0 ? none : os == sim ? eq : ne) += 1;
+        }
+        if (c == 2 || c == 3) {
+          const int p = prod_of(sim), os = origin.at(k).sim_all;
+          (os < 0 ? none_all[p] : os == sim ? eq_all[p] : ne_all[p]) += 1;
         }
       }
       print_counts_header(f, "way 1's labelled hits");
@@ -228,6 +269,10 @@ namespace mkfit {
         print_counts(f, kPartName[p], by_part[p]);
       fprintf(f, "  signal-labelled hits of class own or secondary: the origin's sim track equals way 1's %lld, "
               "differs %lld, none %lld\n", eq, ne, none);
+      for (int p = 0; p < 4; ++p)
+        if (eq_all[p] + ne_all[p] + none_all[p] > 0)
+          fprintf(f, "  hits of class own or secondary, label: %s: sim_all equals way 1's %lld, differs %lld, none %lld\n",
+                  prod_name(p), eq_all[p], ne_all[p], none_all[p]);
     }
 
     // ---- 3. Way 1 against the sample.
@@ -431,6 +476,24 @@ namespace mkfit {
             n_sec += col_of(lyr, idx) == kColSec;
         }
         fprintf(f, "TRK %zu %d %d %d %d %d\n", i, t.label(), t.nFoundHits(), sims[0][i], sims[1][i], n_sec);
+      }
+
+      // One line per sim track of AnRun's selection, for comparing the selections of two rules.
+      fprintf(f, "\n=== 5c. sim tracks of AnRun's MTV selection: idx charge pT eta n_unique_layers prod_type "
+              "n_tracks(default) n_tracks(MTV-like)\n");
+      for (std::size_t s = 0; s < ev.simTracks_.size(); ++s) {
+        const Track &t = ev.simTracks_[s];
+        const float aeta = std::abs(t.momEta());
+        const bool central = std::sqrt(t.x() * t.x() + t.y() * t.y()) < 3.5f && std::abs(t.z()) < 30.0f;
+        if (!(t.isFindable() && central && t.nUniqueLayers() >= 4 && aeta < 3.0f && t.pT() > 0.2f && t.pT() > 0.9f &&
+              aeta < 2.5f))
+          continue;
+        int n_trk[2] = {0, 0};
+        for (int mtv = 0; mtv < 2; ++mtv)
+          for (int ts : sims[mtv])
+            n_trk[mtv] += ts == (int)s;
+        fprintf(f, "SIM %zu %d %.4f %.4f %d %d %d %d\n", s, t.charge(), t.pT(), t.momEta(), t.nUniqueLayers(),
+                (int)t.prodType(), n_trk[0], n_trk[1]);
       }
     }
   }

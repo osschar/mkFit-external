@@ -9,11 +9,13 @@
 // hit matches of the trace, the backward fit's hits and the output tracks'
 // hits, with the reco-to-sim association of the loaded truth.
 //
-// The classes (TraceFileHitOrigin::cls): 1 own (most of the hit's charge from a
-// SimTrack's own particle), 2 secondary (from secondaries that are not
-// SimTracks: delta rays, interaction products), 3 unknown (pileup, whose sim
-// hits the cmsRun job does not have, or unmatched signal), 0 none; "unlisted"
-// is a hit without any digi-sim link.
+// The classes (TraceFileHitOrigin::cls_all): 1 own (most of the hit's charge
+// from a SimTrack's own particle, signal or pileup), 2 secondary (from
+// secondaries that are not SimTracks: delta rays, interaction products), 3
+// unknown (charge whose sim hit was not found, and the pileup's when the
+// cmsRun job did not have the pileup's sim hits), 0 none; "unlisted" is a hit
+// without any digi-sim link. For a file without the pileup's fields cls_all is
+// cls, the signal's classes, with all pileup charge unknown.
 
 #include <cstdio>
 
@@ -34,7 +36,8 @@ namespace mkfit {
   // Sections: 1 the table (classes by detector part, secondary types); 2 way 1's labelled hits by class and by the
   // label's production type; 3 way 1 against the sample (the hits only one of them labels); 4 mkFit's picks on the
   // classes; 5 the reco-to-sim association of the output tracks and the sim-track efficiency (AnRun's MTV
-  // selection) under the loaded truth, by AnRun's default rule and by the MTV-like rule.
+  // selection) under the loaded truth, by AnRun's default rule and by the MTV-like rule; 5b one line per output track
+  // (TRK); 5c one line per sim track of that selection (SIM).
   void trace_hit_origin_report(
       FILE *f, Event &ev, const TraceFileExtras &x, const TraceFileTruth &truth_w1, int rule, const Event *sample);
 
