@@ -339,6 +339,9 @@ namespace mkfit {
       std::shared_ptr<std::vector<std::int32_t>> hit, sim, sec_pdg, sec_proc;
       std::shared_ptr<std::vector<float>> f_own, f_sec, f_pu, f_unm;
       std::shared_ptr<std::vector<std::uint8_t>> cls;
+      std::shared_ptr<std::vector<float>> f_pu_own, f_pu_sec, f_pu_unm;
+      std::shared_ptr<std::vector<std::uint8_t>> cls_all;
+      std::shared_ptr<std::vector<std::int32_t>> sim_all, sec_pdg_all, sec_proc_all;
       std::unique_ptr<ROOT::RNTupleWriter> writer;
 
       void open(TDirectory &dir) {
@@ -356,6 +359,19 @@ namespace mkfit {
         cls = model->MakeField<std::vector<std::uint8_t>>("cls", "the largest of 1 own, 2 secondary, 3 unknown; 0 none");
         sec_pdg = model->MakeField<std::vector<std::int32_t>>("sec_pdg", "particle type of the largest secondary, 0 none");
         sec_proc = model->MakeField<std::vector<std::int32_t>>("sec_proc", "its creating process (G4 subtype), 0 none");
+        f_pu_own = model->MakeField<std::vector<float>>("f_pu_own", "charge fraction from a pileup SimTrack's own particle");
+        f_pu_sec =
+            model->MakeField<std::vector<float>>("f_pu_sec", "charge fraction from a pileup secondary that is no SimTrack");
+        f_pu_unm = model->MakeField<std::vector<float>>("f_pu_unm",
+                                                        "pileup charge fraction whose sim hit was not found or not given");
+        cls_all = model->MakeField<std::vector<std::uint8_t>>(
+            "cls_all", "the largest of 1 own, 2 secondary, 3 unknown over signal and pileup charge; 0 none");
+        sim_all = model->MakeField<std::vector<std::int32_t>>(
+            "sim_all", "as sim, over the signal and the pileup SimTracks with classified charge");
+        sec_pdg_all = model->MakeField<std::vector<std::int32_t>>(
+            "sec_pdg_all", "particle type of the largest signal or pileup secondary, 0 none");
+        sec_proc_all =
+            model->MakeField<std::vector<std::int32_t>>("sec_proc_all", "its creating process (G4 subtype), 0 none");
         writer = ROOT::RNTupleWriter::Append(std::move(model), "TruthHitOrigin", dir, write_options());
       }
       void fill(const TraceFileEvent &ev, int p, const std::vector<TraceFileHitOrigin::LayerHits> &v) {
@@ -372,6 +388,13 @@ namespace mkfit {
           *cls = l.cls;
           sec_pdg->assign(l.sec_pdg.begin(), l.sec_pdg.end());
           sec_proc->assign(l.sec_proc.begin(), l.sec_proc.end());
+          *f_pu_own = l.f_pu_own;
+          *f_pu_sec = l.f_pu_sec;
+          *f_pu_unm = l.f_pu_unm;
+          *cls_all = l.cls_all;
+          sim_all->assign(l.sim_all.begin(), l.sim_all.end());
+          sec_pdg_all->assign(l.sec_pdg_all.begin(), l.sec_pdg_all.end());
+          sec_proc_all->assign(l.sec_proc_all.begin(), l.sec_proc_all.end());
           writer->Fill();
         }
       }
@@ -942,8 +965,26 @@ namespace mkfit {
       auto vCls = reader->GetView<std::vector<std::uint8_t>>("cls");
       auto vPdg = reader->GetView<std::vector<std::int32_t>>("sec_pdg");
       auto vProc = reader->GetView<std::vector<std::int32_t>>("sec_proc");
+      // The pileup's fields, when the file has them (written since 2026-11-24, truth-way2-pu).
+      const bool puf = reader->GetDescriptor().FindFieldId("cls_all") != ROOT::kInvalidDescriptorId;
+      using VF = ROOT::RNTupleView<std::vector<float>>;
+      using VU8 = ROOT::RNTupleView<std::vector<std::uint8_t>>;
+      using VI = ROOT::RNTupleView<std::vector<std::int32_t>>;
+      std::unique_ptr<VF> vPuOwn, vPuSec, vPuUnm;
+      std::unique_ptr<VU8> vClsAll;
+      std::unique_ptr<VI> vSimAll, vPdgAll, vProcAll;
+      if (puf) {
+        vPuOwn = std::make_unique<VF>(reader->GetView<std::vector<float>>("f_pu_own"));
+        vPuSec = std::make_unique<VF>(reader->GetView<std::vector<float>>("f_pu_sec"));
+        vPuUnm = std::make_unique<VF>(reader->GetView<std::vector<float>>("f_pu_unm"));
+        vClsAll = std::make_unique<VU8>(reader->GetView<std::vector<std::uint8_t>>("cls_all"));
+        vSimAll = std::make_unique<VI>(reader->GetView<std::vector<std::int32_t>>("sim_all"));
+        vPdgAll = std::make_unique<VI>(reader->GetView<std::vector<std::int32_t>>("sec_pdg_all"));
+        vProcAll = std::make_unique<VI>(reader->GetView<std::vector<std::int32_t>>("sec_proc_all"));
+      }
       for_each_row(*reader, "TruthHitOrigin", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
         extras[e].has_hit_origin = true;
+        extras[e].hit_origin.has_pileup_fields = puf;
         TraceFileHitOrigin::LayerHits &l = extras[e].hit_origin.layers.emplace_back();
         l.layer = vLayer(i);
         l.n_hits = vNHits(i);
@@ -957,9 +998,30 @@ namespace mkfit {
         l.cls = vCls(i);
         l.sec_pdg.assign(pdg.begin(), pdg.end());
         l.sec_proc.assign(proc.begin(), proc.end());
+        if (puf) {
+          l.f_pu_own = (*vPuOwn)(i);
+          l.f_pu_sec = (*vPuSec)(i);
+          l.f_pu_unm = (*vPuUnm)(i);
+          l.cls_all = (*vClsAll)(i);
+          const auto &sa = (*vSimAll)(i), &pa = (*vPdgAll)(i), &ra = (*vProcAll)(i);
+          l.sim_all.assign(sa.begin(), sa.end());
+          l.sec_pdg_all.assign(pa.begin(), pa.end());
+          l.sec_proc_all.assign(ra.begin(), ra.end());
+        } else {
+          // What a writing job without the pileup's sim hits writes.
+          l.f_pu_own.assign(l.hit.size(), 0.f);
+          l.f_pu_sec.assign(l.hit.size(), 0.f);
+          l.f_pu_unm = l.f_pu;
+          l.cls_all = l.cls;
+          l.sim_all = l.sim;
+          l.sec_pdg_all = l.sec_pdg;
+          l.sec_proc_all = l.sec_proc;
+        }
         const std::size_t n = l.hit.size();
         for (std::size_t s : {l.sim.size(), l.f_own.size(), l.f_sec.size(), l.f_pu.size(), l.f_unm.size(), l.cls.size(),
-                              l.sec_pdg.size(), l.sec_proc.size()})
+                              l.sec_pdg.size(), l.sec_proc.size(), l.f_pu_own.size(), l.f_pu_sec.size(),
+                              l.f_pu_unm.size(), l.cls_all.size(), l.sim_all.size(), l.sec_pdg_all.size(),
+                              l.sec_proc_all.size()})
           if (s != n)
             throw std::runtime_error("trace_file_load_extras: a TruthHitOrigin entry with fields of different lengths");
       });
@@ -1150,7 +1212,7 @@ namespace mkfit {
     std::set<std::pair<int, int>> secondary;  // (layer, hit)
     for (const auto &l : x.hit_origin.layers)
       for (std::size_t k = 0; k < l.hit.size(); ++k)
-        if (l.cls[k] == TraceFileHitOrigin::kSecondary && (rule == 1 || l.f_own[k] <= 0.f))
+        if (l.cls_all[k] == TraceFileHitOrigin::kSecondary && (rule == 1 || l.f_own[k] + l.f_pu_own[k] <= 0.f))
           secondary.emplace(l.layer, l.hit[k]);
     long long n = 0;
     for (auto &l : x.truth.layers) {

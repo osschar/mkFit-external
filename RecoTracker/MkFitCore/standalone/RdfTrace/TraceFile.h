@@ -36,7 +36,9 @@
 //   module MkFitTraceHitOrigin), keyed like the records, with passes of its
 //   own: TruthHitOrigin (one entry per layer: layer, n_hits, and per hit with
 //   simulated charge hit, sim, f_own, f_sec, f_pu, f_unm, cls, sec_pdg,
-//   sec_proc). CMSSW's TraceRNTupleWriter.h says what they mean.
+//   sec_proc, and in files since 2026-11-24 the pileup's part f_pu_own,
+//   f_pu_sec, f_pu_unm, cls_all, sim_all, sec_pdg_all, sec_proc_all). CMSSW's
+//   TraceRNTupleWriter.h says what they mean.
 //
 // TraceFileWriter writes this layout from the standalone. trace_file_events()
 // and trace_file_load() read such a file back into TraceStores (in the
@@ -144,7 +146,17 @@ namespace mkfit {
   // SimTracks (f_sec), from pileup (f_pu, not classified: the writing job had no
   // pileup sim hits) and from signal links whose sim hit was not found (f_unm);
   // the rest is noise. cls: the largest of own, secondary, unknown (pileup +
-  // unmatched).
+  // unmatched). These fields are the signal's.
+  // The pileup's part (files written with it; CMSSW's TraceRNTupleWriter.h):
+  // f_pu split into f_pu_own, f_pu_sec, f_pu_unm by the same rule with the
+  // pileup event's SimTracks (f_pu_unm: pileup charge whose sim hit was not
+  // found or not given to the writing job); cls_all, the largest of own (f_own
+  // + f_pu_own), secondary (f_sec + f_pu_sec) and unknown (f_unm + f_pu_unm);
+  // sim_all, sec_pdg_all, sec_proc_all as sim, sec_pdg, sec_proc over the
+  // signal and the pileup. A file without these fields loads with f_pu_unm =
+  // f_pu, f_pu_own = f_pu_sec = 0, cls_all = cls, sim_all = sim and
+  // sec_*_all = sec_*, which is what a writing job without the pileup's sim
+  // hits writes; has_pileup_fields says which.
   struct TraceFileHitOrigin {
     enum Class { kNone = 0, kOwn = 1, kSecondary = 2, kUnknown = 3 };
     struct LayerHits {
@@ -155,8 +167,12 @@ namespace mkfit {
       std::vector<float> f_own, f_sec, f_pu, f_unm;
       std::vector<std::uint8_t> cls;
       std::vector<int> sec_pdg, sec_proc;  // the secondary sim hit with most charge in the hit, 0 none
+      std::vector<float> f_pu_own, f_pu_sec, f_pu_unm;
+      std::vector<std::uint8_t> cls_all;
+      std::vector<int> sim_all, sec_pdg_all, sec_proc_all;
     };
     std::vector<LayerHits> layers;
+    bool has_pileup_fields = false;  // the file has the pileup's fields (else they were filled as above)
   };
 
   // One entry of the Geometry RNTuple.
@@ -275,11 +291,13 @@ namespace mkfit {
 
   // A rule that changes the truth (TruthHits) of an event by the hit origin,
   // before trace_file_set_event(). 0: none. 1: a hit whose charge is mostly a
-  // secondary's (TruthHitOrigin cls kSecondary) loses its sim track, so that it
-  // is no particle's hit: not on the sim track's hit list, not mc_match in the
-  // records, not counted for the track in the reco-to-sim association. 2: as 1,
-  // only the hits of class kSecondary without any own charge (f_own 0), whose
-  // cluster holds no crossing of a SimTrack's own particle. Returns the number
+  // secondary's (TruthHitOrigin cls_all kSecondary, signal and pileup) loses
+  // its sim track, so that it is no particle's hit: not on the sim track's hit
+  // list, not mc_match in the records, not counted for the track in the
+  // reco-to-sim association. 2: as 1, only the hits of class kSecondary without
+  // any own charge (f_own + f_pu_own 0), whose cluster holds no crossing of a
+  // SimTrack's own particle. For a file without the pileup's fields these are
+  // cls and f_own, as before. Returns the number
   // of hits that lost their sim track; throws for another rule or when the rule
   // needs a hit origin the extras do not have.
   long long trace_file_apply_hit_origin_rule(TraceFileExtras &x, int rule);
