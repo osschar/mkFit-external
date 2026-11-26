@@ -263,6 +263,14 @@ namespace mkfit {
     // printed as a "TRACEFILE hits" line (trace_file_hits_digest()).
     void TraceReadFile(const char *fname, const char *digest_fname = nullptr, const char *prefix = "mkfit-tracefile",
                        const char *digest_truth_fname = nullptr);
+    // The same with the truth source the Events get ("tp", as above, or a named
+    // source such as "ntuple"; trace_file_truth_sources() lists a file's); a file
+    // without it throws, except a file without any truth with "tp", which loads
+    // without truth as before. An overload rather than a defaulted argument, so
+    // that a build from before truth sources still finds its four-argument
+    // function through these headers.
+    void TraceReadFile(const char *fname, const char *digest_fname, const char *prefix, const char *digest_truth_fname,
+                       const char *truth_source);
     // TraceWriteFile() runs the traced search over the range as TraceDigest()
     // does and writes the trace into the trace file fname (none if nullptr), with
     // run 1, lumi 1, event = evtID and module "mkFit", and with each event's
@@ -289,6 +297,22 @@ namespace mkfit {
     // by their sim track.
     void TraceCompareFile(const char *fname, int file_event = 0, const char *prefix = "trace-compare",
                           int n_detail = 10, int seed_mode = 0);
+    // The same, A loaded with truth_source (TraceReadFile()); an_prefix not null:
+    // then AnRun's analyses of TraceReadFile() over B, the Shell's traced event
+    // with the sample's truth (<an_prefix>.root, .txt).
+    void TraceCompareFile(const char *fname, int file_event, const char *prefix, int n_detail, int seed_mode,
+                          const char *truth_source, const char *an_prefix);
+    // TraceTruthCompare() compares truth_source of traced event file_event of the
+    // trace file fname with the truth of the first event of the configured range
+    // of the Shell's sample, the same physics event (RdfTrace/TraceTruthCompare.h:
+    // labels per hit, sim tracks, seed labels, sim hit states; <prefix>-truth.txt
+    // and the lists). Then the output tracks' association under each truth
+    // (<prefix>-eff.txt, TraceTrackSimSummary of RdfTrace/TraceHitOrigin.h, by
+    // AnRun's default rule and the MTV-like rule): A, the file's tracks with the
+    // file's truth; B, this event traced with the file's cleaned seeds (as
+    // TraceCompareFile() with seed mode 1) with the sample's truth.
+    void TraceTruthCompare(const char *fname, const char *truth_source, const char *prefix = "truth-compare",
+                           int file_event = 0);
     // TraceFileWriteGeometry() writes the geometry the trace file fname carries (its
     // Geometry entry number i, in file order) into out_bin, a file that
     // TrackerInfo::read_bin_file() reads (a standalone takes it as the .bin of a
@@ -309,6 +333,9 @@ namespace mkfit {
     // events, the rule applied.
     void TraceHitOriginReport(const char *fname, const char *out_fname, int rule = 0, int file_event = 0,
                               bool with_sample = false, const char *prefix = nullptr);
+    // The same with the truth source the Events get (TraceReadFile()).
+    void TraceHitOriginReport(const char *fname, const char *out_fname, int rule, int file_event, bool with_sample,
+                              const char *prefix, const char *truth_source);
 
     // Where ProcessEventStd()'s trace gets its truth (TraceTruthSource in
     // MkFitCore's TraceStore.h): 0 from the Event while the hooks record (the
