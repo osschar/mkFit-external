@@ -796,9 +796,31 @@ namespace mkfit {
 
   }  // namespace
 
+  std::vector<std::string> trace_file_truth_sources(const std::string &fname) {
+    std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
+    if (!f || f->IsZombie())
+      throw std::runtime_error("trace_file_truth_sources: cannot open " + fname);
+    std::vector<std::string> out;
+    if (file_has_rntuple(*f, "TruthHits") && file_has_rntuple(*f, "SimTracks") && file_has_rntuple(*f, "TruthSeeds"))
+      out.push_back("tp");
+    std::set<std::string> named;
+    for (TObject *o : *f->GetListOfKeys()) {
+      const std::string n = o->GetName();
+      if (n.rfind("TruthHits_", 0) != 0)
+        continue;
+      const std::string src = n.substr(10);
+      if (file_has_rntuple(*f, n.c_str()) && file_has_rntuple(*f, ("SimTracks_" + src).c_str()) &&
+          file_has_rntuple(*f, ("TruthSeeds_" + src).c_str()))
+        named.insert(src);
+    }
+    out.insert(out.end(), named.begin(), named.end());
+    return out;
+  }
+
   TraceFileExtrasInfo trace_file_load_extras(const std::string &fname,
                                              const std::vector<TraceFileEvent> &events,
-                                             std::vector<TraceFileExtras> &extras) {
+                                             std::vector<TraceFileExtras> &extras,
+                                             const std::string &truth_source) {
     const auto t0 = std::chrono::steady_clock::now();
     TraceFileExtrasInfo info;
     extras.clear();
@@ -813,8 +835,26 @@ namespace mkfit {
       throw std::runtime_error("trace_file_load_extras: cannot open " + fname);
 
     info.file_has_tracks = file_has_rntuple(*f, "Seeds") && file_has_rntuple(*f, "Tracks");
-    info.file_has_truth =
-        file_has_rntuple(*f, "TruthHits") && file_has_rntuple(*f, "SimTracks") && file_has_rntuple(*f, "TruthSeeds");
+    // The truth source: "tp" is TruthHits, SimTracks, TruthSeeds; another is TruthHits_<source> ... .
+    const bool named = !truth_source.empty() && truth_source != "tp";
+    const std::string sfx = named ? "_" + truth_source : "";
+    const std::string nTruthHits = "TruthHits" + sfx, nSimTracks = "SimTracks" + sfx, nTruthSeeds = "TruthSeeds" + sfx,
+                      nSimHitStates = "SimHitStates" + sfx;
+    info.file_has_truth = file_has_rntuple(*f, nTruthHits.c_str()) && file_has_rntuple(*f, nSimTracks.c_str()) &&
+                          file_has_rntuple(*f, nTruthSeeds.c_str());
+    if (!info.file_has_truth) {
+      const std::vector<std::string> srcs = trace_file_truth_sources(fname);
+      if (named || !srcs.empty()) {
+        std::string have;
+        for (const auto &x : srcs)
+          have += (have.empty() ? "" : ", ") + x;
+        throw std::runtime_error("trace_file_load_extras: " + fname + " has no truth source '" +
+                                 (truth_source.empty() ? std::string("tp") : truth_source) + "'; it has: " +
+                                 (have.empty() ? std::string("none") : have));
+      }
+    } else {
+      info.truth_source = named ? truth_source : "tp";
+    }
 
     if (info.file_has_tracks) {
       long long none = 0;
@@ -835,17 +875,19 @@ namespace mkfit {
 
     if (info.file_has_truth) {
       // The truth's passes are its own; an event takes the truth of the same pass.
-      load_tracks(fname, "SimTracks", index, false, info.n_orphans, [&](int e) -> TrackVec & {
+      load_tracks(fname, nSimTracks.c_str(), index, false, info.n_orphans, [&](int e) -> TrackVec & {
         extras[e].has_truth = true;
         return extras[e].truth.simTracks;
       });
+      for (auto &x : extras)
+        x.truth.source = info.truth_source;
       {
-        auto reader = ROOT::RNTupleReader::Open("TruthHits", fname);
+        auto reader = ROOT::RNTupleReader::Open(nTruthHits, fname);
         auto vLayer = reader->GetView<std::int32_t>("layer");
         auto vNHits = reader->GetView<std::int32_t>("n_hits");
         auto vHit = reader->GetView<std::vector<std::int32_t>>("hit");
         auto vSim = reader->GetView<std::vector<std::int32_t>>("sim");
-        for_each_row(*reader, "TruthHits", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        for_each_row(*reader, nTruthHits.c_str(), index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
           extras[e].has_truth = true;
           TraceFileTruth::LayerHits &l = extras[e].truth.layers.emplace_back();
           l.layer = vLayer(i);
@@ -857,19 +899,74 @@ namespace mkfit {
         });
       }
       {
-        auto reader = ROOT::RNTupleReader::Open("TruthSeeds", fname);
+        auto reader = ROOT::RNTupleReader::Open(nTruthSeeds, fname);
         auto vSeed = reader->GetView<std::int32_t>("seed");
         auto vSim = reader->GetView<std::int32_t>("sim");
         auto vSimFrac = reader->GetView<float>("sim_frac");
         auto vBest = reader->GetView<std::int32_t>("best_sim");
         auto vBestFrac = reader->GetView<float>("best_frac");
-        for_each_row(*reader, "TruthSeeds", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        // A named source's TruthSeeds also has the seeds' hits.
+        const bool seedHits = named;
+        std::unique_ptr<ROOT::RNTupleView<std::vector<std::int32_t>>> vLyr, vIdx;
+        if (seedHits) {
+          vLyr = std::make_unique<ROOT::RNTupleView<std::vector<std::int32_t>>>(
+              reader->GetView<std::vector<std::int32_t>>("hit_lyr"));
+          vIdx = std::make_unique<ROOT::RNTupleView<std::vector<std::int32_t>>>(
+              reader->GetView<std::vector<std::int32_t>>("hit_idx"));
+        }
+        for_each_row(*reader, nTruthSeeds.c_str(), index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
           TraceFileTruth::SeedSim &t = extras[e].truth.seeds.emplace_back();
           t.seed = vSeed(i);
           t.sim = vSim(i);
           t.sim_frac = vSimFrac(i);
           t.best_sim = vBest(i);
           t.best_frac = vBestFrac(i);
+          if (seedHits) {
+            const auto &l = (*vLyr)(i);
+            const auto &x = (*vIdx)(i);
+            t.hit_lyr.assign(l.begin(), l.end());
+            t.hit_idx.assign(x.begin(), x.end());
+          }
+        });
+      }
+      if (named && file_has_rntuple(*f, nSimHitStates.c_str())) {
+        auto reader = ROOT::RNTupleReader::Open(nSimHitStates, fname);
+        auto vLayer = reader->GetView<std::int32_t>("layer");
+        auto vNHits = reader->GetView<std::int32_t>("n_hits");
+        auto vHit = reader->GetView<std::vector<std::int32_t>>("hit");
+        auto vSh = reader->GetView<std::vector<std::int32_t>>("sh_idx");
+        auto vX = reader->GetView<std::vector<float>>("x");
+        auto vY = reader->GetView<std::vector<float>>("y");
+        auto vZ = reader->GetView<std::vector<float>>("z");
+        auto vPx = reader->GetView<std::vector<float>>("px");
+        auto vPy = reader->GetView<std::vector<float>>("py");
+        auto vPz = reader->GetView<std::vector<float>>("pz");
+        auto vQ = reader->GetView<std::vector<std::int8_t>>("ts_q");
+        auto vPar = reader->GetView<std::vector<std::array<float, 6>>>("ts_par");
+        auto vLinked = reader->GetView<std::vector<std::int8_t>>("linked");
+        for_each_row(*reader, nSimHitStates.c_str(), index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+          extras[e].truth.has_sim_hit_states = true;
+          TraceFileTruth::LayerSimHitStates &l = extras[e].truth.sim_hit_states.emplace_back();
+          l.layer = vLayer(i);
+          l.n_hits = vNHits(i);
+          auto cp = [](auto &to, const auto &from) { to.assign(from.begin(), from.end()); };
+          cp(l.hit, vHit(i));
+          cp(l.sh_idx, vSh(i));
+          cp(l.x, vX(i));
+          cp(l.y, vY(i));
+          cp(l.z, vZ(i));
+          cp(l.px, vPx(i));
+          cp(l.py, vPy(i));
+          cp(l.pz, vPz(i));
+          cp(l.ts_q, vQ(i));
+          cp(l.ts_par, vPar(i));
+          cp(l.linked, vLinked(i));
+          const std::size_t n = l.hit.size();
+          for (std::size_t sz : {l.sh_idx.size(), l.x.size(), l.px.size(), l.ts_q.size(), l.ts_par.size(),
+                                 l.linked.size()})
+            if (sz != n)
+              throw std::runtime_error("trace_file_load_extras: a " + nSimHitStates +
+                                       " entry with fields of different lengths");
         });
       }
       for (const TraceFileExtras &x : extras)
@@ -1162,6 +1259,9 @@ namespace mkfit {
     ev.simHitsInfo_.clear();
     ev.simHitsInfo_.emplace_back(-1, -1, -1, 0);
     std::vector<std::vector<int>> mc(n_layers);
+    for (const auto &l : x.truth.sim_hit_states)
+      if (l.layer >= 0 && l.layer < n_layers)
+        size[l.layer] = std::max(size[l.layer], l.n_hits);
     for (int l = 0; l < n_layers; ++l)
       mc[l].assign(size[l], 0);
     for (const auto &l : x.truth.layers) {
@@ -1171,6 +1271,36 @@ namespace mkfit {
         const int id = ev.simHitsInfo_.size();
         ev.simHitsInfo_.emplace_back(l.sim[k], l.layer, l.hit[k], id);
         mc[l.layer][l.hit[k]] = id;
+      }
+    }
+    // The source's sim hit states: a hit with a state and no sim track gets its own entry too (mcTrackID -1); the
+    // states are parallel to simHitsInfo_, invalid (zero) where there is none.
+    ev.simHitStates_.clear();
+    ev.simTrackStates_.clear();
+    if (x.truth.has_sim_hit_states) {
+      for (const auto &l : x.truth.sim_hit_states) {
+        if (l.layer < 0 || l.layer >= n_layers)
+          continue;
+        for (std::size_t k = 0; k < l.hit.size(); ++k)
+          if (mc[l.layer][l.hit[k]] == 0) {
+            const int id = ev.simHitsInfo_.size();
+            ev.simHitsInfo_.emplace_back(-1, l.layer, l.hit[k], id);
+            mc[l.layer][l.hit[k]] = id;
+          }
+      }
+      ev.simHitStates_.assign(ev.simHitsInfo_.size(), SimHitState());
+      ev.simTrackStates_.assign(ev.simHitsInfo_.size(), TrackState());
+      for (const auto &l : x.truth.sim_hit_states) {
+        if (l.layer < 0 || l.layer >= n_layers)
+          continue;
+        for (std::size_t k = 0; k < l.hit.size(); ++k) {
+          const int id = mc[l.layer][l.hit[k]];
+          ev.simHitStates_[id] = SimHitState(l.x[k], l.y[k], l.z[k], l.px[k], l.py[k], l.pz[k]);
+          TrackState &ts = ev.simTrackStates_[id];
+          ts.charge = l.ts_q[k];
+          for (int p = 0; p < 6; ++p)
+            ts.parameters[p] = l.ts_par[k][p];
+        }
       }
     }
     // The hits: those of Hits as the writing job had them, an empty Hit at every other index.

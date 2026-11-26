@@ -24,6 +24,7 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceCompare.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceHitOrigin.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceTruthCompare.h"
 #endif
 
 #include "TROOT.h"
@@ -1047,6 +1048,11 @@ namespace mkfit {
 
   void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix,
                             const char *digest_truth_fname) {
+    TraceReadFile(fname, digest_fname, prefix, digest_truth_fname, "tp");
+  }
+
+  void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix,
+                            const char *digest_truth_fname, const char *truth_source) {
     printf("\n######### Shell::TraceReadFile() -- %s\n\n", fname);
 
     const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
@@ -1082,7 +1088,9 @@ namespace mkfit {
     // The seeds, the tracks and the truth, as far as the file has them. With truth the records get it
     // (apply_trace_truth()) and the Event is left as ProcessEventStd() leaves it; without, the records stay as loaded.
     std::vector<TraceFileExtras> extras;
-    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras);
+    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+    if (truth_source && std::string(truth_source) != "tp")
+      printf("Shell::TraceReadFile: truth source '%s'\n", truth_source);
     printf("Shell::TraceReadFile: tracks %s (%d events), truth %s (%d events), inputs %s (%d events with hits, %d with "
            "inputs); %lld entries without an event; in %.2f s\n",
            xi.file_has_tracks ? "in the file" : "not in the file", xi.n_with_tracks,
@@ -1211,6 +1219,11 @@ namespace mkfit {
 
   void Shell::TraceHitOriginReport(const char *fname, const char *out_fname, int rule, int file_event,
                                    bool with_sample, const char *prefix) {
+    TraceHitOriginReport(fname, out_fname, rule, file_event, with_sample, prefix, "tp");
+  }
+
+  void Shell::TraceHitOriginReport(const char *fname, const char *out_fname, int rule, int file_event,
+                                   bool with_sample, const char *prefix, const char *truth_source) {
     printf("\n######### Shell::TraceHitOriginReport() -- %s, rule %d, event %d\n\n", fname, rule, file_event);
 
     const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
@@ -1224,7 +1237,7 @@ namespace mkfit {
     std::vector<TraceFileExtras> extras;
     try {
       li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i]; });
-      trace_file_load_extras(fname, fevs, extras);
+      trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
       if (!extras[file_event].has_hit_origin || !extras[file_event].has_truth)
         throw std::runtime_error(std::string("Shell::TraceHitOriginReport: no hit origin or no truth for ") +
                                  fevs[file_event].key_string());
@@ -1363,6 +1376,11 @@ namespace mkfit {
   }
 
   void Shell::TraceCompareFile(const char *fname, int file_event, const char *prefix, int n_detail, int seed_mode) {
+    TraceCompareFile(fname, file_event, prefix, n_detail, seed_mode, "tp", nullptr);
+  }
+
+  void Shell::TraceCompareFile(const char *fname, int file_event, const char *prefix, int n_detail, int seed_mode,
+                               const char *truth_source, const char *an_prefix) {
     int ev_first, ev_last;
     resolve_event_range(1, ev_first, ev_last);
     printf("\n######### Shell::TraceCompareFile() -- event %d of the sample against traced event %d of %s, seed mode %d\n\n",
@@ -1377,7 +1395,7 @@ namespace mkfit {
       evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
     const TraceFileLoadInfo li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
     std::vector<TraceFileExtras> extras;
-    trace_file_load_extras(fname, fevs, extras);
+    trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
     printf("Shell::TraceCompareFile: %d traced events, %lld records loaded in %.2f s; comparing %s\n",
            (int) fevs.size(), li.n_records, li.seconds, fevs[file_event].key_string().c_str());
     for (int i = 0; i < (int) evs.size(); ++i)
@@ -1424,7 +1442,121 @@ namespace mkfit {
     opt.n_detail = n_detail;
     trace_compare_same_event(A, extras[file_event], *B, opt);
 
+    if (an_prefix) {
+      AnRun *ar = new AnRun(*tracker_info());
+      ar->SetPrefix(an_prefix);
+      an_printf("### %s, traced here with seed mode %d, with the sample's truth\n", opt.b_name.c_str(), seed_mode);
+      std::vector<const Event *> ev_vec{B};
+      ar->SetupRdfEvent(ev_vec);
+      run_trace_file_analyses(ar);
+      export_AnRun(ar);
+      return;  // B belongs to the AnRun's events now
+    }
     delete B;
+  }
+
+  void Shell::TraceTruthCompare(const char *fname, const char *truth_source, const char *prefix, int file_event) {
+    int ev_first, ev_last;
+    resolve_event_range(1, ev_first, ev_last);
+    printf("\n######### Shell::TraceTruthCompare() -- truth '%s' of traced event %d of %s against event %d of the "
+           "sample\n\n",
+           truth_source, file_event, fname, ev_first);
+
+    // A: the traced event of the file with the chosen truth.
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    if (file_event < 0 || file_event >= (int) fevs.size())
+      throw std::runtime_error("Shell::TraceTruthCompare: no traced event " + std::to_string(file_event) + " in " +
+                               fname);
+    std::vector<std::unique_ptr<Event>> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
+    trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
+    std::vector<TraceFileExtras> extras;
+    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras, truth_source);
+    for (int i = 0; i < (int) evs.size(); ++i)
+      if (i != file_event)
+        evs[i]->clear_trace();
+    TraceFileExtras &xa = extras[file_event];
+    if (!xa.has_truth)
+      throw std::runtime_error("Shell::TraceTruthCompare: no truth '" + std::string(truth_source) + "' for " +
+                               fevs[file_event].key_string());
+    std::string srcs;
+    for (const auto &s : trace_file_truth_sources(fname))
+      srcs += " " + s;
+    printf("Shell::TraceTruthCompare: the file's truth sources:%s; read '%s'\n", srcs.c_str(), xi.truth_source.c_str());
+    Event &A = *evs[file_event];
+    // The truth tables as the file has them, before trace_file_set_event() filters the sim tracks' hits.
+    const TraceFileExtras xa_raw = xa;
+    trace_file_set_event(A, xa, Config::TrkInfo.n_layers());
+
+    // B: the sample's event as read, then traced with the file's cleaned seeds.
+    GoToEvent(ev_first);
+    TraceTruthCompareOptions topt;
+    topt.prefix = prefix;
+    topt.a_name = "traced event " + fevs[file_event].key_string() + " of " + fname;
+    topt.b_name = "event " + std::to_string(ev_first) + " of " + m_in_file;
+    trace_truth_compare_sample(xa_raw, *m_ctx.ev, topt);
+    printf("Shell::TraceTruthCompare: the truth comparison in %s-truth.txt\n", prefix);
+
+    const int n_bad = trace_compare_map_tracks_to_b(xa.seeds, *m_ctx.ev, m_ctx.seeds, &xa);
+    if (n_bad > 0)
+      throw std::runtime_error("Shell::TraceTruthCompare: the file's seeds do not map onto this event's hits");
+    m_preset_seeds_cleaned = true;
+    ProcessEventStd(m_ctx, SS_PreSet);
+    m_preset_seeds_cleaned = false;
+    std::unique_ptr<Event> B(RelinquishEvent());
+    B->setCurrentSeedTracks(B->trSeeds_);
+
+    const std::string ename = std::string(prefix) + "-eff.txt";
+    FILE *f = fopen(ename.c_str(), "w");
+    if (f == nullptr)
+      throw std::runtime_error("Shell::TraceTruthCompare: can not open " + ename);
+    fprintf(f, "# output tracks and sim tracks: A %s with truth '%s'; B %s traced with A's cleaned seeds, with the "
+            "sample's truth\n",
+            topt.a_name.c_str(), xi.truth_source.c_str(), topt.b_name.c_str());
+    for (int mtv = 0; mtv < 2; ++mtv) {
+      for (int side = 0; side < 2; ++side) {
+        const Event &E = side == 0 ? A : *B;
+        const TraceTrackSimSummary u = trace_track_sim_summary(E, mtv);
+        char line[640];
+        snprintf(line, sizeof(line),
+                 "%s %s: output tracks %lld, fake %lld (%.2f%%); with pT > 0.9, |eta| < 2.5: %lld, fake %lld (%.2f%%); "
+                 "sim tracks %zu, selected %lld, found %lld (%.2f%%), with more than one track %lld\n",
+                 mtv ? "MTV-like rule" : "default rule", side == 0 ? "A" : "B", u.n_trk, u.n_fake,
+                 u.n_trk ? 100. * u.n_fake / u.n_trk : 0., u.n_sel, u.n_sel_fake,
+                 u.n_sel ? 100. * u.n_sel_fake / u.n_sel : 0., E.simTracks_.size(), u.s_sel, u.s_found,
+                 u.s_sel ? 100. * u.s_found / u.s_sel : 0., u.s_dup);
+        fputs(line, f);
+        printf("TRUTHCOMPARE %s", line);
+      }
+    }
+    // The selected sim tracks of each side, found or not, by index (both number the same TrackingParticles).
+    const TraceTrackSimSummary ua = trace_track_sim_summary(A, false), ub = trace_track_sim_summary(*B, false);
+    long long n_sel_both = 0, n_sel_a = 0, n_sel_b = 0, n_found_both = 0, n_found_a = 0, n_found_b = 0;
+    const int ns = std::min(A.simTracks_.size(), B->simTracks_.size());
+    fprintf(f, "# default rule, sim tracks selected by one side or found by one side: SIM idx sel_A sel_B found_A "
+            "found_B pT eta prod\n");
+    for (int s = 0; s < ns; ++s) {
+      const bool sa = trace_sim_track_selected(A, s), sb = trace_sim_track_selected(*B, s);
+      const bool fa = sa && ua.n_assoc[s] > 0, fb = sb && ub.n_assoc[s] > 0;
+      n_sel_both += sa && sb;
+      n_sel_a += sa && !sb;
+      n_sel_b += sb && !sa;
+      n_found_both += fa && fb;
+      n_found_a += fa && !fb;
+      n_found_b += fb && !fa;
+      if (sa != sb || fa != fb)
+        fprintf(f, "SIM %d %d %d %d %d %.4f %.4f %d\n", s, sa, sb, fa, fb, B->simTracks_[s].pT(),
+                B->simTracks_[s].momEta(), (int)B->simTracks_[s].prodType());
+    }
+    char line[512];
+    snprintf(line, sizeof(line),
+             "default rule, sim tracks by index: selected by both %lld, A only %lld, B only %lld; found by both %lld, "
+             "A only %lld, B only %lld\n",
+             n_sel_both, n_sel_a, n_sel_b, n_found_both, n_found_a, n_found_b);
+    fputs(line, f);
+    printf("TRUTHCOMPARE %s", line);
+    fclose(f);
   }
 
   bool Shell::TraceFileWriteGeometry(const char *fname, const char *out_bin, int i) {

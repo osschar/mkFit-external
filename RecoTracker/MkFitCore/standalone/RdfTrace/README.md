@@ -105,6 +105,19 @@ truth as the tracking ntuple and `writeMemoryFile` do (CMSSW's
 `MkFitFWFF/Trace/plugins/MkFitTraceTruth.cc` says how, and where it differs).
 The truth has passes of its own, matched to the records' by the key.
 
+Since 2026-11-26 the truth is a named source. The tables above are the source
+"tp". Any other source has `TruthHits_<source>`, `SimTracks_<source>` and
+`TruthSeeds_<source>` (the same fields, and the input seeds' hits as `hit_lyr`,
+`hit_idx`), and `SimHitStates_<source>` (per hit the sim hit the source chose:
+`Event::simHitStates_`, and the state at it, `Event::simTrackStates_`). In
+cmsRun the module `MkFitTraceTruthNtuple` writes the source "ntuple": what the
+tracking ntuple and `writeMemoryFile` give a sample, made in memory.
+`trace_file_truth_sources()` lists a file's sources; `trace_file_load_extras()`
+reads one by name (default "tp"); `s.TraceReadFile()`,
+`s.TraceHitOriginReport()` and `s.TraceCompareFile()` take it as an argument of
+an overload. `s.TraceTruthCompare()` compares a source with the truth of a
+sample's event of the same physics event (`TraceTruthCompare.{h,cc}`).
+
 - `trace_file_events()` reads `Events`; `trace_file_load()` fills one
   `TraceStore` per row with that event's records and checks every record's key
   and the counts. `trace_file_load_extras()` reads the tracks and the truth.
