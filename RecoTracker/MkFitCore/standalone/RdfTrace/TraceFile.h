@@ -23,7 +23,15 @@
 //   track), SimTracks (the fields of Seeds; a sim track's label is its index)
 //   and TruthSeeds (one entry per input seed: seed, sim, sim_frac, best_sim,
 //   best_frac). CMSSW's MkFitFWFF/Trace/interface/TraceRNTupleWriter.h says
-//   how cmsRun makes them.
+//   how cmsRun makes them. These are the truth source "tp".
+// - the truth of other sources (since 2026-11-26; cmsRun: MkFitTraceTruthNtuple
+//   writes "ntuple"): TruthHits_<source> and SimTracks_<source> with the
+//   fields of TruthHits and SimTracks, TruthSeeds_<source> with those of
+//   TruthSeeds and the input seed's hits (hit_lyr, hit_idx), and
+//   SimHitStates_<source> (one entry per layer: layer, n_hits, and per hit with
+//   a sim hit chosen by the source hit, sh_idx, x, y, z, px, py, pz, ts_q,
+//   ts_par, linked). trace_file_load_extras() reads one source, chosen by name;
+//   trace_file_truth_sources() lists those of a file.
 // - mkFit's inputs, when the writing job had them (cmsRun: the module
 //   MkFitTraceInputs), keyed like the records, with passes of their own: Hits
 //   (one entry per layer: layer, n_hits, and per hit idx, x, y, z, err,
@@ -110,10 +118,25 @@ namespace mkfit {
       float sim_frac = 0;
       int best_sim = -1;  // the sim track with most of the seed's clusters (at least 3), -1 none
       float best_frac = 0;
+      std::vector<int> hit_lyr, hit_idx;  // the input seed's hits (a named source's TruthSeeds), else empty
     };
+    // A named source's SimHitStates: per hit the sim hit the source chose (Event::simHitStates_), and the state at
+    // it (Event::simTrackStates_: charge and CCS parameters, no covariance).
+    struct LayerSimHitStates {
+      int layer = -1;
+      int n_hits = 0;
+      std::vector<int> hit, sh_idx;
+      std::vector<float> x, y, z, px, py, pz;
+      std::vector<std::int8_t> ts_q;
+      std::vector<std::array<float, 6>> ts_par;
+      std::vector<std::int8_t> linked;  // 1: a digi-sim link of the cluster names the sim hit; 0: none; -1: not checked
+    };
+    std::string source;  // the truth source loaded ("tp", "ntuple", ...)
     std::vector<LayerHits> layers;
     TrackVec simTracks;
     std::vector<SeedSim> seeds;
+    bool has_sim_hit_states = false;  // the source has SimHitStates entries for this event
+    std::vector<LayerSimHitStates> sim_hit_states;
   };
 
   // mkFit's inputs of one traced event: Hits and Inputs.
@@ -254,7 +277,8 @@ namespace mkfit {
 
   struct TraceFileExtrasInfo {
     bool file_has_tracks = false;  // the file has the Seeds and Tracks RNTuples
-    bool file_has_truth = false;   // the file has the three truth RNTuples
+    bool file_has_truth = false;   // the file has the three truth RNTuples of the source read
+    std::string truth_source;      // the source read; empty when the file has no truth
     bool file_has_inputs = false;  // the file has the Hits and Inputs RNTuples
     bool file_has_hit_origin = false;  // the file has the TruthHitOrigin RNTuple
     int n_with_seeds = 0, n_with_tracks = 0, n_with_truth = 0, n_with_hits = 0, n_with_inputs = 0,
@@ -263,15 +287,25 @@ namespace mkfit {
     double seconds = 0;
   };
 
-  // Reads Seeds, Tracks, TruthHits, SimTracks, TruthSeeds, Hits, Inputs and
+  // The truth sources of a file: "tp" when it has TruthHits, SimTracks and
+  // TruthSeeds, and each <source> with TruthHits_<source>, SimTracks_<source>
+  // and TruthSeeds_<source>; in that order, the named ones sorted.
+  std::vector<std::string> trace_file_truth_sources(const std::string &fname);
+
+  // Reads Seeds, Tracks, the truth of truth_source (TruthHits, SimTracks,
+  // TruthSeeds for "tp"; TruthHits_<source>, SimTracks_<source>,
+  // TruthSeeds_<source> and SimHitStates_<source> for another), Hits, Inputs and
   // TruthHitOrigin, as far as the file has them, into extras[i] for events[i] (resized to
   // events). The truth and the inputs are matched to the events by their key,
   // their passes counted apart from the records'. Throws std::runtime_error
-  // when a seed or track entry has no event, or when an event's numbers of
-  // seeds or tracks differ from Events.
+  // when a seed or track entry has no event, when an event's numbers of
+  // seeds or tracks differ from Events, or when the file does not have the
+  // truth source asked for (a file with no truth at all loads without truth
+  // when "tp" is asked for, as before sources existed).
   TraceFileExtrasInfo trace_file_load_extras(const std::string &fname,
                                              const std::vector<TraceFileEvent> &events,
-                                             std::vector<TraceFileExtras> &extras);
+                                             std::vector<TraceFileExtras> &extras,
+                                             const std::string &truth_source = "tp");
 
   // Gives a loaded Event what the file has beyond the records. Seeds go into
   // seedTracks_ (the cleaned seeds: a file has no other) and become the current
@@ -284,6 +318,10 @@ namespace mkfit {
   // tracks, and the Event is then left as Shell::ProcessEventStd() leaves it:
   // filterOutMislabeledHitsInSimTracks(), the current seeds,
   // apply_trace_truth() with the Event as the source, build_trace_maps_etc().
+  // With the source's SimHitStates, a hit with a chosen sim hit also has its own
+  // entry of simHitsInfo_ (mcTrackID -1 when it has no sim track), and
+  // simHitStates_ and simTrackStates_ get one entry per entry of simHitsInfo_
+  // (invalid, zero momentum, for the shared entry and for hits without a state).
   // Without truth: every hit points at the shared entry, trSeeds_ get the seeds
   // and build_trace_maps() runs; the records stay as loaded. n_layers: the
   // tracker's (Config::TrkInfo, which also says which layers are pixel ones).

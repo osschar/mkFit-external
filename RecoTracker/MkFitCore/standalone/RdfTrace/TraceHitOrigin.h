@@ -18,12 +18,30 @@
 // cls, the signal's classes, with all pileup charge unknown.
 
 #include <cstdio>
+#include <vector>
 
 namespace mkfit {
 
   class Event;
   struct TraceFileExtras;
   struct TraceFileTruth;
+
+  // The reco-to-sim association of an Event's output tracks under its truth, and the sim-track efficiency of AnRun's
+  // MTV selection (AnRun::RunSimTrackEfficiency()), as section 5 of trace_hit_origin_report() prints them. mtv false:
+  // AnRun's default rule (50 % of the hits beyond the seed, at least Config::nMinFoundHits; fake: any track without a
+  // sim track); true: the MTV-like rule as --mtv-like-val sets it (75 % of all hits, no minimum length; fake: no sim
+  // track by the hits). Config is restored on return.
+  struct TraceTrackSimSummary {
+    std::vector<int> track_sim;  // per output track: its sim track, or TrackExtra::mcTrackID()'s negative code
+    std::vector<int> n_assoc;    // per sim track: the output tracks associated with it
+    long long n_trk = 0, n_fake = 0;     // output tracks, fakes
+    long long n_sel = 0, n_sel_fake = 0;  // output tracks with pT > 0.9, |eta| < 2.5, and fakes among them
+    long long s_sel = 0, s_found = 0, s_dup = 0;  // sim tracks selected, found, with more than one track
+  };
+  TraceTrackSimSummary trace_track_sim_summary(const Event &ev, bool mtv);
+
+  // AnRun::RunSimTrackEfficiency()'s selection of a sim track.
+  bool trace_sim_track_selected(const Event &ev, int sim);
 
   // Writes the report of one loaded traced event into f:
   //   ev        as trace_file_set_event() left it, with the truth of x (possibly changed by a rule,

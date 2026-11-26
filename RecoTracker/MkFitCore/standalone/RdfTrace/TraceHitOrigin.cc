@@ -112,6 +112,53 @@ namespace mkfit {
 
   }  // namespace
 
+  bool trace_sim_track_selected(const Event &ev, int sim) {
+    const Track &t = ev.simTracks_[sim];
+    const float aeta = std::abs(t.momEta());
+    const bool central = std::sqrt(t.x() * t.x() + t.y() * t.y()) < 3.5f && std::abs(t.z()) < 30.0f;
+    return t.isFindable() && central && t.nUniqueLayers() >= 4 && aeta < 3.0f && t.pT() > 0.2f && t.pT() > 0.9f &&
+           aeta < 2.5f;
+  }
+
+  TraceTrackSimSummary trace_track_sim_summary(const Event &ev, bool mtv) {
+    // The MTV-like rule as --mtv-like-val sets it (mkFit.cc): 75 % of all hits, no minimum track length.
+    const bool save_mtv = Config::mtvLikeValidation;
+    const int save_min_hits = Config::nMinFoundHits, save_min_lay = Config::cmsSelMinLayers;
+    Config::mtvLikeValidation = mtv;
+    Config::nMinFoundHits = mtv ? 0 : save_min_hits;
+    Config::cmsSelMinLayers = mtv ? 0 : save_min_lay;
+    TraceTrackSimSummary u;
+    u.track_sim = track_sims(ev);
+    Config::mtvLikeValidation = save_mtv;
+    Config::nMinFoundHits = save_min_hits;
+    Config::cmsSelMinLayers = save_min_lay;
+
+    // A fake: the default rule, any track without a sim track (TrackExtra's codes < 0: also too short, not
+    // findable, duplicate); the MTV-like rule, the probes' fake (code -1 or -5 to -9: no sim track by the hits).
+    const std::vector<int> &ts = u.track_sim;
+    u.n_trk = ts.size();
+    u.n_assoc.assign(ev.simTracks_.size(), 0);
+    for (std::size_t i = 0; i < ts.size(); ++i) {
+      const Track &t = ev.candidateTracks_[i];
+      const bool sel = t.pT() > 0.9f && std::abs(t.momEta()) < 2.5f;
+      const bool fake = mtv ? (ts[i] == -1 || (ts[i] <= -5 && ts[i] >= -9)) : ts[i] < 0;
+      u.n_fake += fake;
+      u.n_sel += sel;
+      u.n_sel_fake += sel && fake;
+      if (ts[i] >= 0 && ts[i] < (int)u.n_assoc.size())
+        ++u.n_assoc[ts[i]];
+    }
+    // AnRun::RunSimTrackEfficiency()'s selection.
+    for (std::size_t s = 0; s < ev.simTracks_.size(); ++s) {
+      if (!trace_sim_track_selected(ev, s))
+        continue;
+      ++u.s_sel;
+      u.s_found += u.n_assoc[s] > 0;
+      u.s_dup += u.n_assoc[s] > 1;
+    }
+    return u;
+  }
+
   void trace_hit_origin_report(
       FILE *f, Event &ev, const TraceFileExtras &x, const TraceFileTruth &truth_w1, int rule, const Event *sample) {
     const int n_layers = Config::TrkInfo.n_layers();
@@ -390,59 +437,20 @@ namespace mkfit {
     // ---- 5. The reco-to-sim association under the loaded truth.
     {
       fprintf(f, "\n=== 5. output tracks and sim tracks under the loaded truth (rule %d)\n", rule);
-      // The MTV-like rule as --mtv-like-val sets it (mkFit.cc): 75 % of all hits, no minimum track length.
-      const bool save_mtv = Config::mtvLikeValidation;
-      const int save_min_hits = Config::nMinFoundHits, save_min_lay = Config::cmsSelMinLayers;
-      std::vector<int> sims[2];
+      TraceTrackSimSummary sum[2] = {trace_track_sim_summary(ev, false), trace_track_sim_summary(ev, true)};
+      const std::vector<int> sims[2] = {sum[0].track_sim, sum[1].track_sim};
       for (int mtv = 0; mtv < 2; ++mtv) {
-        Config::mtvLikeValidation = mtv;
-        Config::nMinFoundHits = mtv ? 0 : save_min_hits;
-        Config::cmsSelMinLayers = mtv ? 0 : save_min_lay;
-        sims[mtv] = track_sims(ev);
-      }
-      Config::mtvLikeValidation = save_mtv;
-      Config::nMinFoundHits = save_min_hits;
-      Config::cmsSelMinLayers = save_min_lay;
-
-      for (int mtv = 0; mtv < 2; ++mtv) {
-        const std::vector<int> &ts = sims[mtv];
-        // A fake: the default rule, any track without a sim track (TrackExtra's codes < 0: also too short, not
-        // findable, duplicate); the MTV-like rule, the probes' fake (code -1 or -5 to -9: no sim track by the hits).
-        long long n_trk = ts.size(), n_fake = 0, n_sel = 0, n_sel_fake = 0;
-        std::vector<int> n_assoc(ev.simTracks_.size(), 0);
-        for (std::size_t i = 0; i < ts.size(); ++i) {
-          const Track &t = ev.candidateTracks_[i];
-          const bool sel = t.pT() > 0.9f && std::abs(t.momEta()) < 2.5f;
-          const bool fake = mtv ? (ts[i] == -1 || (ts[i] <= -5 && ts[i] >= -9)) : ts[i] < 0;
-          n_fake += fake;
-          n_sel += sel;
-          n_sel_fake += sel && fake;
-          if (ts[i] >= 0 && ts[i] < (int)n_assoc.size())
-            ++n_assoc[ts[i]];
-        }
-        // AnRun::RunSimTrackEfficiency()'s selection.
-        long long s_sel = 0, s_found = 0, s_dup = 0;
-        for (std::size_t s = 0; s < ev.simTracks_.size(); ++s) {
-          const Track &t = ev.simTracks_[s];
-          const float aeta = std::abs(t.momEta());
-          const bool central = std::sqrt(t.x() * t.x() + t.y() * t.y()) < 3.5f && std::abs(t.z()) < 30.0f;
-          const bool sel = t.isFindable() && central && t.nUniqueLayers() >= 4 && aeta < 3.0f && t.pT() > 0.2f &&
-                           t.pT() > 0.9f && aeta < 2.5f;
-          if (!sel)
-            continue;
-          ++s_sel;
-          s_found += n_assoc[s] > 0;
-          s_dup += n_assoc[s] > 1;
-        }
+        const TraceTrackSimSummary &u = sum[mtv];
         fprintf(f, "  %s: output tracks %lld, without a sim track (fake) %lld (%.2f%%); with pT > 0.9, |eta| < 2.5: "
                 "%lld, fake %lld (%.2f%%); sim tracks selected %lld, found %lld (%.2f%%), with more than one track "
                 "%lld\n",
                 mtv ? "MTV-like rule (75 % of all hits, no minimum length; fake: no sim track by the hits)"
                     : "default rule (50 % of the hits beyond the seed, at least Config::nMinFoundHits; fake: any "
                       "track without a sim track)",
-                n_trk,
-                n_fake, n_trk ? 100. * n_fake / n_trk : 0., n_sel, n_sel_fake, n_sel ? 100. * n_sel_fake / n_sel : 0.,
-                s_sel, s_found, s_sel ? 100. * s_found / s_sel : 0., s_dup);
+                u.n_trk,
+                u.n_fake, u.n_trk ? 100. * u.n_fake / u.n_trk : 0., u.n_sel, u.n_sel_fake,
+                u.n_sel ? 100. * u.n_sel_fake / u.n_sel : 0., u.s_sel, u.s_found,
+                u.s_sel ? 100. * u.s_found / u.s_sel : 0., u.s_dup);
       }
 
       // The output tracks' hits on the classes; a hit "of the track's sim" when its label (loaded truth) is the
@@ -483,10 +491,7 @@ namespace mkfit {
               "n_tracks(default) n_tracks(MTV-like)\n");
       for (std::size_t s = 0; s < ev.simTracks_.size(); ++s) {
         const Track &t = ev.simTracks_[s];
-        const float aeta = std::abs(t.momEta());
-        const bool central = std::sqrt(t.x() * t.x() + t.y() * t.y()) < 3.5f && std::abs(t.z()) < 30.0f;
-        if (!(t.isFindable() && central && t.nUniqueLayers() >= 4 && aeta < 3.0f && t.pT() > 0.2f && t.pT() > 0.9f &&
-              aeta < 2.5f))
+        if (!trace_sim_track_selected(ev, s))
           continue;
         int n_trk[2] = {0, 0};
         for (int mtv = 0; mtv < 2; ++mtv)
