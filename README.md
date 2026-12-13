@@ -120,7 +120,9 @@ The benchmark and validation suite of the standalone (`xeon_scripts/`, `web/`, `
 removed. mkFit has changed a lot since it was written: studies now use the trace with its RDF analyses and the probes
 of the shell, below, much of it with AI assistance, and the physics performance is measured with MTV in CMSSW. The
 suite also ran on machines and samples that are no longer available. Its scaling measurements (threads, multiple
-events in flight, vector width) are still needed and await a new suite.
+events in flight, vector width) are made by the scripts in
+[RecoTracker/MkFitCMS/standalone/Bench/](RecoTracker/MkFitCMS/standalone/Bench/README.md), from the JSON summaries of
+`mkFit --benchmark-output`.
 [RecoTracker/MkFitCore/standalone/README_benchmark_suite_removed.md](RecoTracker/MkFitCore/standalone/README_benchmark_suite_removed.md)
 lists what it held, what it measured, and how to get it from the history.
 
