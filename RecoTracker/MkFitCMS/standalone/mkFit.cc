@@ -275,6 +275,9 @@ void test_standard() {
 
   BenchmarkRun bench;
   bench.loadavg_start = benchmark_loadavg();
+#ifdef MKFIT_TRACE
+  TrCompPerf comp_perf_sum;
+#endif
 
   constexpr int NT = 3;
   double t_sum[NT] = {0};
@@ -413,6 +416,9 @@ void test_standard() {
               for (int i = 0; i < NT; ++i)
                 t_sum[i] += t_best[i];
               bench.events.push_back({ev.evtID(), g_run_build_mimi ? t_best[2] : t_best[1]});
+#ifdef MKFIT_TRACE
+              comp_perf_sum += ev.trCompPerf_;
+#endif
               if (evt > 0)
                 for (int i = 0; i < NT; ++i)
                   t_skip[i] += t_best[i];
@@ -456,8 +462,10 @@ void test_standard() {
     printf("================================================================\n");
   }
   if (Config::quality_val) {
+#ifdef MKFIT_TRACE
     if (Config::mimiUseV2p2)
-      g_v2p2_policy_counters.print("summed over the run");
+      comp_perf_sum.print("summed over the run", NN);
+#endif
 
     printf("Sum up of quality-val:\n");
     StdSeq::Quality::s_quality_sum.quality_print();

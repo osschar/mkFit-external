@@ -53,6 +53,8 @@
 #pragma link C++ class TrBkFitUpdate + ;
 #pragma link C++ class std::vector < TrBkFitUpdate > +;
 
+#pragma link C++ class TrCompPerf + ;
+
 // #pragma link C++ class KalmanInfo + ;
 
 // Probe -- records written by the probes, MkFitCMS/standalone/Probe

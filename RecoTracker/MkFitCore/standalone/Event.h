@@ -203,6 +203,8 @@ namespace mkfit {
     mutable std::vector<TrHitMatch> trHitMatches_;
     mutable std::vector<TrKalmanUpdate> trKalmanUpdates_;
     mutable std::vector<TrBkFitUpdate> trBkFitUpdates_;
+    // The v2p2 search's work in this event (V2P2_COUNT() in MkFinderV2p2.cc).
+    mutable TrCompPerf trCompPerf_;
 
     // Copied from the current seeds in build_trace_maps_etc(), because the driver's
     // per-iteration seed vector may be temporary. It holds the last traced iteration
@@ -230,6 +232,7 @@ namespace mkfit {
     TrHitMatch& tr_hitmatch(int i) const { return trHitMatches_[i]; }
     TrKalmanUpdate& tr_kalmanupdate(int i) const { return trKalmanUpdates_[i]; }
     TrBkFitUpdate& tr_bkfitupdate(int i) const { return trBkFitUpdates_[i]; }
+    TrCompPerf& tr_comp_perf() const { return trCompPerf_; }
 
     TrCandMeta& trace_candmeta(TrCandMeta && cm) const {
       int s = trCandMetas_.size();

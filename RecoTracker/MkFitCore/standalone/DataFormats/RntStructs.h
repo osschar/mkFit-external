@@ -443,6 +443,42 @@ struct TrKalmanUpdate {
 #endif
 };
 
+// The v2p2 search's work in one event, counted by MkFinderV2p2's V2P2_COUNT() and V2P2_COUNT_ADD() in trace builds
+// only. One per event: events in flight do not share it, and a trace build runs an event's seed loops serially.
+struct TrCompPerf {
+  long n_quadrant_skip = 0;           // pull-in: coarse rz check put the layer behind the candidate
+  long n_stop_minpt = 0;              // pull-in: pT below minPtCut
+  long n_stop_looper = 0;             // pull-in: past pi/2 - 0.2 to the radial direction
+  long n_hole = 0;                    // kHitMissIdx: a hole, counted against the limits
+  long n_hot_edge = 0;                // kHitEdgeIdx: not counted
+  long n_hot_gap = 0;                 // kHitInGapIdx: not counted
+  long n_stop_holes = 0;              // kHitStopIdx: out of hole budget
+  long n_ccand_retired = 0;           // every TrackCand under it stopped
+  long n_nodes = 0;                   // in-layer tree nodes built
+  long n_nodes_deep = 0;              // ... of those, at depth 2 or more
+  long n_path_taken = 0;              // layers where a path was registered
+  long n_extra_hits = 0;              // hits taken beyond the first in one layer
+  long n_sel_entries = 0;             // competitors entering the end-of-layer selection
+  long n_sel_kept = 0;                // ... and surviving it
+  long n_selections = 0;              // end-of-layer selections run
+  long n_same_module_vetoed = 0;      // extensions refused for sharing a module
+  long n_hole_slot_reserved = 0;      // beam slots given to an outranked decliner
+  long n_best_short_offered = 0;      // stopped candidates removed from the beam
+  long n_best_short_taken = 0;        // ... and that became the seed's best short
+  long n_kalman_calls = 0;            // Kalman batches; mean lane fill = lanes / (calls * NN)
+  long n_kalman_lanes = 0;
+  long n_kalman_calls_d0 = 0;         // depth 0 only
+  long n_kalman_lanes_d0 = 0;
+  long n_late_max_cands = 0;          // CombCandidate activations at InLayer::late_max_cands
+  long n_late_max_cands_dropped = 0;  // ... TrackCands dropped by it at activation
+  long n_late_max_cands_long = 0;     // activations kept at full width by a long step
+  long n_sister_hole_dropped = 0;     // holes dropped for a sister-sensor sibling
+
+  TrCompPerf &operator+=(const TrCompPerf &o);
+  // nn: the Matriplex width, for the lane fill.
+  void print(const char *tag, int nn) const;
+};
+
 // Another struct for missed layer, for some reason?
 
 // Inspection structs

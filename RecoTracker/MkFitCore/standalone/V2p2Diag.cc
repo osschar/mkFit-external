@@ -26,52 +26,6 @@ namespace mkfit {
   using namespace Config::V2p2;
 
   // Per-layer policy counters, see MkFinderV2p2.h.
-  V2p2PolicyCounters g_v2p2_policy_counters;
-
-  void V2p2PolicyCounters::reset() {
-    n_quadrant_skip = 0; n_stop_minpt = 0; n_stop_looper = 0;
-    n_hole = 0; n_hot_edge = 0; n_hot_gap = 0; n_stop_holes = 0;
-    n_ccand_retired = 0;
-    n_nodes = 0; n_nodes_deep = 0; n_path_taken = 0; n_extra_hits = 0;
-    n_sel_entries = 0; n_sel_kept = 0; n_selections = 0;
-    n_same_module_vetoed = 0;
-    n_hole_slot_reserved = 0; n_best_short_offered = 0; n_best_short_taken = 0;
-    n_kalman_calls = 0; n_kalman_lanes = 0; n_kalman_calls_d0 = 0; n_kalman_lanes_d0 = 0;
-    n_late_max_cands = 0; n_late_max_cands_dropped = 0; n_late_max_cands_long = 0;
-    n_sister_hole_dropped = 0;
-  }
-
-  void V2p2PolicyCounters::print(const char *tag) const {
-    printf("MkFinderV2p2 layer policy (%s):\n"
-           "  pull-in    : rz-quadrant skip %ld, stop-minPt %ld, stop-looper %ld\n"
-           "  no-hit HoT : hole %ld, edge %ld, gap %ld, stop-out-of-holes %ld\n"
-           "  retired    : %ld CombCandidates\n"
-           "  in-layer   : %ld tree nodes (%ld at depth >= 2), %ld paths taken, %ld extra hits\n"
-           "  selection  : %ld of them, %ld competitors -> %ld kept (%.2f -> %.2f per seed)\n"
-           "  extra hits : %ld same-module extensions vetoed\n"
-           "  hole slots : %ld reserved for an outranked decliner\n"
-           "  best-short : %ld stopped cands left the beam, %ld became the seed's best short\n"
-           "  Mplex lanes: depth 0 %.2f of %d over %ld calls; deeper %.2f over %ld calls\n"
-           "  late max_cands: %ld activations at it, %ld TrackCands dropped, %ld kept wide by a long step\n",
-           tag,
-           n_quadrant_skip.load(), n_stop_minpt.load(), n_stop_looper.load(),
-           n_hole.load(), n_hot_edge.load(), n_hot_gap.load(), n_stop_holes.load(),
-           n_ccand_retired.load(),
-           n_nodes.load(), n_nodes_deep.load(), n_path_taken.load(), n_extra_hits.load(),
-           n_selections.load(), n_sel_entries.load(), n_sel_kept.load(),
-           n_selections > 0 ? (double) n_sel_entries / n_selections : 0.0,
-           n_selections > 0 ? (double) n_sel_kept / n_selections : 0.0,
-           n_same_module_vetoed.load(), n_hole_slot_reserved.load(),
-           n_best_short_offered.load(), n_best_short_taken.load(),
-           n_kalman_calls_d0 > 0 ? (double) n_kalman_lanes_d0 / n_kalman_calls_d0 : 0.0, NN,
-           n_kalman_calls_d0.load(),
-           (n_kalman_calls - n_kalman_calls_d0) > 0 ?
-             (double)(n_kalman_lanes - n_kalman_lanes_d0) / (n_kalman_calls - n_kalman_calls_d0) : 0.0,
-           (long)(n_kalman_calls - n_kalman_calls_d0),
-           n_late_max_cands.load(), n_late_max_cands_dropped.load(), n_late_max_cands_long.load());
-    printf("  sister hole: %ld holes dropped for a sibling on the sister sensor\n", n_sister_hole_dropped.load());
-  }
-
   //----------------------------------------------------------------------------
   // surface_reference_dq() -- dq_track referenced to the layer surface (radial
   // normal in the barrel, z in the endcap), evaluated at m_sp2 where cov_ex

@@ -84,6 +84,7 @@ namespace mkfit {
     trHitMatches_.clear();
     trKalmanUpdates_.clear();
     trBkFitUpdates_.clear();
+    trCompPerf_ = {};
     trSeeds_.clear();
     trSIFHforSeedByMeta_.clear();
     trSIFHforCandByMeta_.clear();
