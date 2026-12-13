@@ -20,8 +20,10 @@ serial TBB loops, trace), the configuration (command line, events, threads, even
 | `meif` | the same | all hardware threads; events in flight 1, 2, 4, ... up to 64 |
 
 Each run is done for MkFinderV2p2 (`--build-mimi --build-mimi-v2p2`) and for the clone engine with V2 hit selection
-(`--build-mimi`), with `--backward-fit --remove-dup`, one iteration. Defaults: 20 events in `isa`, `mpt` and `thr`, 64
-in `meif`.
+(`--build-mimi`), with `--backward-fit --remove-dup`, one iteration. Defaults: 20 events in `isa`, `mpt` and `thr`,
+1000 in `meif`. Every run has `--loop-over-file`, so a run of more events than the sample has starts over at the
+sample's first event: with 64 events in flight each event slot then gets about 16 events, where 64 events would give
+each slot one.
 
 The builds have no ROOT and no trace: `TBB_DEBUG`, which the trace turns on, makes the loops serial. A build
 directory that exists keeps its `Makefile.config` and is brought up to date by `make`.
@@ -34,15 +36,19 @@ From the environment the builds should use, e.g. after `cmsenv` in the CMSSW are
     Bench/bench-summary.py <outdir>/json
     Bench/bench-plots.py -o <outdir>/plots <outdir>/json
 
-`-s` is the source root `configure` takes (no `standalone/` directories in it). Options: `-n`, `-m` (events), `-b`
-(builders, `"v2p2 v2"`), `-p` (phases, `"isa mpt thr meif"`), `-j` (make jobs). The sample is read before each
-run, so that the run reads it from the page cache.
+`-s` is the source root `configure` takes (no `standalone/` directories in it). Options: `-n`, `-m` (events), `-r`
+(runs of each point: the phase is repeated, so the runs of one point are spread over the scan), `-b` (builders,
+`"v2p2 v2"`), `-p` (phases, `"isa mpt thr meif"`), `-j` (make jobs). The sample is read before each run, so that the
+run reads it from the page cache.
 
 The summary and the plots take any number of JSON files and directories, from several hosts too. The plots, with
 matplotlib (in the CMSSW environment and in most Python installations), are per host: the forward search time against
 MPT_SIZE and instruction set (`<host>-vector.png`), the forward search time and speedup against threads
 (`<host>-threads.png`), the event-loop time and speedup against events in flight (`<host>-meif.png`); with several
 hosts also the thread speedup of all of them (`hosts-threads.png`); and all of them in `bench-plots.pdf`.
+
+With several runs of a point (`-r`), the summary gives their median and two more columns, the number of runs and
+their spread, (max - min) / median.
 
 ## Reading the numbers
 

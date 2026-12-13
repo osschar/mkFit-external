@@ -8,7 +8,8 @@
 #     -i <sample>   a .bin sample written against the geometry the build fetches (CMS-phase2.bin)
 #     -o <outdir>   build directories <outdir>/build-<tag>, JSON <outdir>/json, logs <outdir>/log
 #     -n <events>   events per run in the isa, mpt and thr scans (def 20)
-#     -m <events>   events per run in the meif scan (def 64)
+#     -m <events>   events per run in the meif scan (def 1000)
+#     -r <runs>     runs of each point, interleaved: the whole phase is repeated (def 1)
 #     -b <builders> "v2p2 v2" (def): MkFinderV2p2, and the clone engine with V2 hit selection
 #     -p <phases>   "isa mpt thr meif" (def)
 #                     isa:  one build per instruction set the CPU has (sse = x86-64-v2, avx, avx2 = x86-64-v3,
@@ -20,28 +21,30 @@
 #     -j <jobs>     make jobs (def: hardware threads)
 #
 # Run it in the environment the builds should use: after cmsenv of a CMSSW area (compiler and TBB from the
-# release), or with a system TBB. The builds have no ROOT and no trace. The sample is read before each run, so
-# that the run reads it from the page cache. A build directory that exists keeps its
-# Makefile.config and is brought up to date by make. Turbo and the governor are not set (that needs root); each JSON records them and the load.
+# release), or with a system TBB. The builds have no ROOT and no trace. Every run has --loop-over-file: a run of
+# more events than the sample has starts over at its first event. The sample is read before each run, so that the
+# run reads it from the page cache. A build directory that exists keeps its Makefile.config and is brought up to
+# date by make. Turbo and the governor are not set (that needs root); each JSON records them and the load.
 set -e
 
 EXT=$(cd "$(dirname "$0")/../../../.." && pwd)
-SRC= SAMPLE= OUT= N=20 NM=64 BUILDERS="v2p2 v2" PHASES="isa mpt thr meif" JOBS=$(nproc)
-while getopts "s:i:o:n:m:b:p:j:" opt; do
+SRC= SAMPLE= OUT= N=20 NM=1000 R=1 BUILDERS="v2p2 v2" PHASES="isa mpt thr meif" JOBS=$(nproc)
+while getopts "s:i:o:n:m:r:b:p:j:" opt; do
   case $opt in
     s) SRC=$(cd "$OPTARG" && pwd) ;;
     i) SAMPLE=$(readlink -f "$OPTARG") ;;
     o) OUT=$OPTARG ;;
     n) N=$OPTARG ;;
     m) NM=$OPTARG ;;
+    r) R=$OPTARG ;;
     b) BUILDERS=$OPTARG ;;
     p) PHASES=$OPTARG ;;
     j) JOBS=$OPTARG ;;
-    *) sed -n '2,25p' "$0"; exit 1 ;;
+    *) sed -n '2,27p' "$0"; exit 1 ;;
   esac
 done
 if [ -z "$SRC" ] || [ -z "$SAMPLE" ] || [ -z "$OUT" ] || [ ! -f "$SAMPLE" ]; then
-  sed -n '2,25p' "$0"
+  sed -n '2,27p' "$0"
   exit 1
 fi
 mkdir -p "$OUT/json" "$OUT/log"
@@ -88,10 +91,11 @@ build() {
   (cd "$d" && make -j "$JOBS" > build.log 2>&1) || { echo "bench-scan: build $1 FAILED, skipped: $d/build.log"; return 1; }
 }
 
-# run <tag> <builder> <threads> <events in flight> <events>
+# run <tag> <builder> <threads> <events in flight> <events> <run number>; the run number is in the file name if -r > 1
 run() {
   local name=$(hostname -s)-$1-$2-t$3-e$4-n$5
-  local args=(--geom CMS-phase2 --seed-input cmssw --num-iters-cmssw 1 --input-file "$SAMPLE"
+  [ "$R" -gt 1 ] && name+=-r$6
+  local args=(--geom CMS-phase2 --seed-input cmssw --num-iters-cmssw 1 --input-file "$SAMPLE" --loop-over-file
               --build-mimi --backward-fit --remove-dup --silent
               --num-events "$5" --num-thr "$3" --num-thr-ev "$4" --benchmark-output "$OUT/json/$name.json")
   [ "$2" = v2p2 ] && args+=(--build-mimi-v2p2)
@@ -106,27 +110,38 @@ run() {
 pow2_upto() { local i=1; while [ $i -le "$1" ]; do echo $i; i=$((i * 2)); done; }
 
 
+# Each phase builds what it needs, then runs all its points -r times over.
 for p in $PHASES; do
   case $p in
     isa)
-      for i in "${ISAS[@]}"; do
-        build "$i" "$i" 0 1 || continue
-        for b in $BUILDERS; do run "$i" "$b" 1 1 "$N"; done
+      tags=()
+      for i in "${ISAS[@]}"; do build "$i" "$i" 0 1 && tags+=("$i"); done
+      for k in $(seq "$R"); do
+        for i in "${tags[@]}"; do
+          for b in $BUILDERS; do run "$i" "$b" 1 1 "$N" "$k"; done
+        done
       done ;;
     mpt)
-      for m in 1 2 4 8 16; do
-        build "$BEST-mpt$m" "$BEST" "$m" 0 || continue
-        for b in $BUILDERS; do run "$BEST-mpt$m" "$b" 1 1 "$N"; done
+      tags=()
+      for m in 1 2 4 8 16; do build "$BEST-mpt$m" "$BEST" "$m" 0 && tags+=("$BEST-mpt$m"); done
+      for k in $(seq "$R"); do
+        for t in "${tags[@]}"; do
+          for b in $BUILDERS; do run "$t" "$b" 1 1 "$N" "$k"; done
+        done
       done ;;
     thr)
       build "$BEST" "$BEST" 0 1 || continue
-      for t in $( (pow2_upto "$CORES"; echo "$CORES"; echo "$HW") | sort -nu); do
-        for b in $BUILDERS; do run "$BEST" "$b" "$t" 1 "$N"; done
+      for k in $(seq "$R"); do
+        for t in $( (pow2_upto "$CORES"; echo "$CORES"; echo "$HW") | sort -nu); do
+          for b in $BUILDERS; do run "$BEST" "$b" "$t" 1 "$N" "$k"; done
+        done
       done ;;
     meif)
       build "$BEST" "$BEST" 0 1 || continue
-      for e in $(pow2_upto $((HW < 64 ? HW : 64))); do
-        for b in $BUILDERS; do run "$BEST" "$b" "$HW" "$e" "$NM"; done
+      for k in $(seq "$R"); do
+        for e in $(pow2_upto $((HW < 64 ? HW : 64))); do
+          for b in $BUILDERS; do run "$BEST" "$b" "$HW" "$e" "$NM" "$k"; done
+        done
       done ;;
     *) echo "bench-scan: unknown phase $p"; exit 1 ;;
   esac

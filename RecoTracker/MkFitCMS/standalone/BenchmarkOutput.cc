@@ -125,6 +125,7 @@ namespace mkfit {
                 {"input_file", run.input_file},
                 {"geom", Config::geomPlugin},
                 {"events", Config::nEvents},
+                {"loop_over_file", Config::loopOverFile},
                 {"threads", Config::numThreadsFinder},
                 {"events_in_flight", Config::numThreadsEvents},
                 {"seeds_per_task", Config::numSeedsPerTask},

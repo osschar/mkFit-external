@@ -1,14 +1,18 @@
 """Reading the JSON summaries of mkFit --benchmark-output, for bench-summary.py and bench-plots.py."""
 import json
 import os
+import statistics
 from collections import Counter
 
 
-def load(paths):
-    """The runs of the given JSON files and directories of JSON files, one dict per run.
+def load(paths, combine=True):
+    """The runs of the given JSON files and directories of JSON files, one dict per point.
 
     build_ms: building time per event without the first event (with --build-mimi the forward search alone);
     loop_ms: event-loop time per event, reading and every step included.
+    With combine, the runs of one point (bench-scan.sh -r: same host, build, builder, threads, events in flight and
+    events) become one dict: build_ms and loop_ms are their medians, <key>_min and <key>_max their extremes, nrun
+    their number and load the highest load among them.
     """
     runs = []
     for p in paths:
@@ -30,9 +34,38 @@ def load(paths):
                 "build_ms": 1000 * res["build_s_after_first_event"] / max(n - 1, 1),
                 "loop_ms": 1000 * res["event_loop_s_per_event"],
                 "load": j["host"]["loadavg_start"].split()[0],
+                "date": j["date"],
+                "compiler": j["build"]["compiler"],
+                "hw": j["host"]["hardware_threads"],
+                "loop_over_file": j["run"].get("loop_over_file", False),
                 "file": os.path.basename(f),
             })
-    return runs
+    return combine_runs(runs) if combine else runs
+
+
+def combine_runs(runs):
+    """One dict per point; see load()."""
+    groups = {}
+    for r in runs:
+        groups.setdefault((r["host"], r["build"], r["builder"], r["thr"], r["eif"], r["n"]), []).append(r)
+    out = []
+    for rs in groups.values():
+        c = dict(rs[0])
+        c["nrun"] = len(rs)
+        for k in ("build_ms", "loop_ms"):
+            v = sorted(x[k] for x in rs)
+            c[k] = statistics.median(v)
+            c[k + "_min"], c[k + "_max"] = v[0], v[-1]
+        c["load"] = max((x["load"] for x in rs), key=float)
+        out.append(c)
+    return out
+
+
+def spread(r, key):
+    """(max - min) / median of a combined point, in percent; None for a single run."""
+    if r.get("nrun", 1) < 2:
+        return None
+    return 100 * (r[key + "_max"] - r[key + "_min"]) / r[key]
 
 
 def by_host(runs):
