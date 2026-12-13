@@ -6,7 +6,8 @@ serial TBB loops, trace), the configuration (command line, events, threads, even
 (event loop, building, building without the first event, building per event). It needs no ROOT.
 
 `bench-scan.sh` builds the standalone in several configurations and runs the scans, each run writing such a file;
-`bench-summary.py` tabulates them per host. They replace the timing part of the suite removed in December 2026
+`bench-summary.py` tabulates them per host and `bench-plots.py` plots them (both read the files through
+`bench_common.py`). They replace the timing part of the suite removed in December 2026
 ([`../../../MkFitCore/standalone/README_benchmark_suite_removed.md`](../../../MkFitCore/standalone/README_benchmark_suite_removed.md)).
 
 ## The scans
@@ -31,10 +32,17 @@ From the environment the builds should use, e.g. after `cmsenv` in the CMSSW are
 
     Bench/bench-scan.sh -s $CMSSW_BASE/src -i <sample.bin> -o <outdir>
     Bench/bench-summary.py <outdir>/json
+    Bench/bench-plots.py -o <outdir>/plots <outdir>/json
 
 `-s` is the source root `configure` takes (no `standalone/` directories in it). Options: `-n`, `-m` (events), `-b`
 (builders, `"v2p2 v2"`), `-p` (phases, `"isa mpt thr meif"`), `-j` (make jobs). The sample is read before each
 run, so that the run reads it from the page cache.
+
+The summary and the plots take any number of JSON files and directories, from several hosts too. The plots, with
+matplotlib (in the CMSSW environment and in most Python installations), are per host: the forward search time against
+MPT_SIZE and instruction set (`<host>-vector.png`), the forward search time and speedup against threads
+(`<host>-threads.png`), the event-loop time and speedup against events in flight (`<host>-meif.png`); with several
+hosts also the thread speedup of all of them (`hosts-threads.png`); and all of them in `bench-plots.pdf`.
 
 ## Reading the numbers
 

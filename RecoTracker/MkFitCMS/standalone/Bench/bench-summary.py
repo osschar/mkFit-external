@@ -13,36 +13,12 @@ events.
   - events in flight: the same number of threads; event-loop time per event and its speedup against one event in
     flight
 """
-import json
 import os
 import sys
-from collections import defaultdict
 
-
-def load(paths):
-    runs = []
-    for p in paths:
-        files = [os.path.join(p, f) for f in sorted(os.listdir(p)) if f.endswith(".json")] if os.path.isdir(p) else [p]
-        for f in files:
-            with open(f) as fh:
-                j = json.load(fh)
-            if j.get("format") != "mkfit-benchmark-1":
-                continue
-            r, b, res = j["run"], j["build"], j["result"]
-            n = r["events"]
-            runs.append({
-                "host": j["host"]["name"].split(".")[0],
-                "cpu": j["host"]["cpu"],
-                "build": "%s/%d%s" % (b["isa"], b["mpt_size"], "" if b["intrinsics"] else "/noint"),
-                "isa": b["isa"], "mpt": b["mpt_size"], "intr": b["intrinsics"],
-                "builder": {"mimi-v2p2": "v2p2", "mimi": "v2"}.get(r["builder"], r["builder"]),
-                "thr": r["threads"], "eif": r["events_in_flight"], "n": n,
-                "build_ms": 1000 * res["build_s_after_first_event"] / max(n - 1, 1),
-                "loop_ms": 1000 * res["event_loop_s_per_event"],
-                "load": j["host"]["loadavg_start"].split()[0],
-                "file": os.path.basename(f),
-            })
-    return runs
+sys.dont_write_bytecode = True  # no __pycache__ next to the scripts
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_common import by_host, load, meif_scans, single_thread, thread_scans  # noqa: E402
 
 
 def table(title, header, rows):
@@ -54,20 +30,11 @@ def table(title, header, rows):
 
 
 def main():
-    runs = load(sys.argv[1:] or ["."])
-    by_host = defaultdict(list)
-    for r in runs:
-        by_host[r["host"]].append(r)
-    for host, rs in sorted(by_host.items()):
+    for host, rs in by_host(load(sys.argv[1:] or ["."])).items():
         print("\n## %s (%s), %d runs" % (host, rs[0]["cpu"], len(rs)))
         builders = sorted({r["builder"] for r in rs})
 
-        # Vector units: one thread, one event in flight.
-        # Of each build, the runs with the most common event count (the scans' -n).
-        single = [r for r in rs if r["thr"] == 1 and r["eif"] == 1]
-        if single:
-            nmode = max({r["n"] for r in single}, key=lambda n: sum(r["n"] == n for r in single))
-            single = [r for r in single if r["n"] == nmode]
+        single = single_thread(rs)
         rows = []
         for bl in builders:
             sel = sorted((r for r in single if r["builder"] == bl), key=lambda r: (r["isa"], not r["intr"], r["mpt"]))
@@ -79,14 +46,9 @@ def main():
             table("Vector units (1 thread, 1 event in flight)",
                   ["builder", "build (isa/MPT_SIZE)", "build ms/ev", "speedup", "loop ms/ev", "load"], rows)
 
-        # Threads: one event in flight, the same build.
         rows = []
         for bl in builders:
-            for bd, n in sorted({(r["build"], r["n"]) for r in rs if r["builder"] == bl and r["eif"] == 1}):
-                sel = sorted((r for r in rs if r["builder"] == bl and r["build"] == bd and r["eif"] == 1 and r["n"] == n),
-                             key=lambda r: r["thr"])
-                if len({r["thr"] for r in sel}) < 2:
-                    continue
+            for (bd, n), sel in thread_scans(rs, bl).items():
                 one = next((x for x in sel if x["thr"] == 1), None)
                 for r in sel:
                     s = one["build_ms"] / r["build_ms"] if one else float("nan")
@@ -95,15 +57,12 @@ def main():
                                  "%.3f" % p if r["thr"] > 1 else "", r["load"]])
         if rows:
             table("Threads (1 event in flight)",
-                  ["builder", "build", "events", "threads", "build ms/ev", "speedup", "efficiency", "Amdahl p", "load"], rows)
+                  ["builder", "build", "events", "threads", "build ms/ev", "speedup", "efficiency", "Amdahl p", "load"],
+                  rows)
 
-        # Events in flight: the same build and threads.
         rows = []
         for bl in builders:
-            keys = {(r["build"], r["thr"], r["n"]) for r in rs if r["builder"] == bl and r["eif"] > 1}
-            for bd, t, n in sorted(keys):
-                sel = sorted((r for r in rs if r["builder"] == bl and r["build"] == bd and r["thr"] == t and r["n"] == n),
-                             key=lambda r: r["eif"])
+            for (bd, t, n), sel in meif_scans(rs, bl).items():
                 one = next((x for x in sel if x["eif"] == 1), None)
                 for r in sel:
                     s = one["loop_ms"] / r["loop_ms"] if one else float("nan")
