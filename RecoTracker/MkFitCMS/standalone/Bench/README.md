@@ -34,7 +34,7 @@ From the environment the builds should use, e.g. after `cmsenv` in the CMSSW are
 
     Bench/bench-scan.sh -s $CMSSW_BASE/src -i <sample.bin> -o <outdir>
     Bench/bench-summary.py <outdir>/json
-    Bench/bench-plots.py -o <outdir>/plots <outdir>/json
+    Bench/bench-plots.py -o <outdir>/plots --bench-html <outdir>/plots/bench.html <outdir>/json
 
 `-s` is the source root `configure` takes (no `standalone/` directories in it). Options: `-n`, `-m` (events), `-r`
 (runs of each point: the phase is repeated, so the runs of one point are spread over the scan), `-b` (builders,
@@ -45,10 +45,16 @@ The summary and the plots take any number of JSON files and directories, from se
 matplotlib (in the CMSSW environment and in most Python installations), are per host: the forward search time against
 MPT_SIZE and instruction set (`<host>-vector.png`), the forward search time and speedup against threads
 (`<host>-threads.png`), the event-loop time and speedup against events in flight (`<host>-meif.png`); with several
-hosts also the thread speedup of all of them (`hosts-threads.png`); and all of them in `bench-plots.pdf`.
+hosts also the thread speedup of all of them (`hosts-threads.png`); and all of them in `bench-plots.pdf`. With PyROOT,
+`--bench-root <file>` writes the same plots as ROOT graphs, one `TGraphAsymmErrors` per curve and one `TMultiGraph`
+per panel, and `--bench-html <file>` writes a page that draws them with JSROOT (zoom, a tooltip on each point), with
+the CPU, compiler, dates and load of each host's runs and a line of numbers under each plot. The page loads JSROOT
+from root.cern (7.12.0) unless `--bench-jsroot <url>` names another copy.
 
 With several runs of a point (`-r`), the summary gives their median and two more columns, the number of runs and
-their spread, (max - min) / median.
+their spread, (max - min) / median; the plots draw the median with a bar from the lowest to the highest run. In a
+plot with one scan per builder the colour is the builder's (v2p2 blue, V2 red); with several hosts or scans the colour
+is the host's or the scan's, and the builder is the marker and the line style.
 
 ## Reading the numbers
 
