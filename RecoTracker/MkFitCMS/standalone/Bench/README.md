@@ -9,6 +9,7 @@ serial TBB loops, trace), the configuration (command line, events, threads, even
 `bench-summary.py` tabulates them per host and `bench-plots.py` plots them (both read the files through
 `bench_common.py`). They replace the timing part of the suite removed in December 2026
 ([`../../../MkFitCore/standalone/README_benchmark_suite_removed.md`](../../../MkFitCore/standalone/README_benchmark_suite_removed.md)).
+[RESULTS-2026-12.md](RESULTS-2026-12.md) has the results of the scans of December 2026 on phi3, cgpu-1 and black.
 
 ## The scans
 

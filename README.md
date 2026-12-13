@@ -11,14 +11,19 @@ CMSSW packages RecoTracker/MkFitCore and RecoTracker/MkFitCMS.
 
 Branch `v2p2-bench-trace` of this repository goes with branch `v2p2-bench-trace` of trackreco/cmssw. They started on
 2026-12-10 from trackreco/mkFit-external#16 (038cfed) and trackreco/cmssw#208 (4bd6e69) and may take later changes of
-those PRs. Added on top:
+those PRs. [CHANGES-v2p2-bench-trace.md](CHANGES-v2p2-bench-trace.md) lists every commit added on top. In short:
 - cmssw: the duplicate cleaners compare two tracks also when their labels are equal. In the standalone a seed's label
   is the index of its sim track, so the cleaners never compared the tracks of one particle.
 - mkFit-external: quality-val finds each track's seed through links recorded at the export, the seed as imported after
   cleaning and merging. Before, it took the seed at the track's position in the event's seeds. `make` fetches the
   phase-2 geometry in the format this code reads.
+- both: `mkFit --benchmark-output` and the timing scans in `Bench/`, below. The counters of the v2p2 search moved into
+  the trace. Before, a standalone build counted into atomics shared by all threads, which capped v2p2's thread
+  scaling: on phi3 the forward search was 6.6 times faster on 64 threads than on one with them, 16.8 times without.
+  v2p2 thread scaling measured with a standalone build from before these two commits is therefore too low; V2 and
+  CMSSW were not affected.
 
-Build, on a UCSD uaf (el9), tested 2026-12-11:
+Build, on a UCSD uaf (el9), tested 2026-12-14:
 ```
 source /cvmfs/cms.cern.ch/cmsset_default.sh
 export SCRAM_ARCH=el9_amd64_gcc14
@@ -26,10 +31,14 @@ cmsrel CMSSW_20_1_0_pre6
 cd CMSSW_20_1_0_pre6/src
 cmsenv
 git cms-init
-git cms-merge-topic trackreco:v2p2-bench-trace
-git cms-addpkg FWCore/Utilities
-# The release's standalone trees, replaced by the ones in this repository; configure refuses them.
-rm -rf RecoTracker/MkFitCore/standalone RecoTracker/MkFitCMS/standalone
+git cms-addpkg RecoTracker/MkFit RecoTracker/MkFitCore RecoTracker/MkFitCMS RecoTracker/IterativeTracking FWCore/Utilities
+git remote add trackreco git@github.com:trackreco/cmssw.git
+git fetch trackreco v2p2-bench-trace
+git checkout -b v2p2-bench-trace trackreco/v2p2-bench-trace
+# Leave out the branch's standalone trees, which this repository replaces and configure refuses; unlike rm -rf,
+# this keeps git status clean, so git pull works.
+printf '%s\n' '!/RecoTracker/MkFitCore/standalone/' '!/RecoTracker/MkFitCMS/standalone/' >> .git/info/sparse-checkout
+git read-tree -mu HEAD
 cd ../..
 git clone -b v2p2-bench-trace git@github.com:trackreco/mkFit-external.git
 mkdir standalone
@@ -57,6 +66,32 @@ found tracks=47320  in pT 10%=46575  in pT 20%=47233     no_mc_assoc=93532
   nH >= 80% =41957  in pT 10%=41534  in pT 20%=41914
 ```
 A build with gcc 16.2 gives 47322 and 41959: 10 of the 20 events differ by 1 or 2 tracks.
+
+The branch's base is in CMSSW_20_1_0_pre6, and these five packages are the same in both, so the checkout is the
+release plus the branch. To update, pull both checkouts together, since two of the commits need each other, then
+build:
+```
+cd $CMSSW_BASE/src && git pull
+cd $CMSSW_BASE/../mkFit-external && git pull
+cd $CMSSW_BASE/../standalone && make WITH_ROOT=1 -j 16
+```
+A setup made with the earlier recipe (`git cms-merge-topic trackreco:v2p2-bench-trace`) updates by running that
+command again.
+
+Timing: `Bench/bench-scan.sh` makes its own builds, without ROOT and without the trace, and runs the scans of vector
+width, threads and events in flight; [Bench/README.md](RecoTracker/MkFitCMS/standalone/Bench/README.md) has the
+details. The build above has no trace either (`WITH_ROOT=1` alone does not turn it on); a trace build
+(`EVENT_RDF_TRACE := 1` in `Makefile.config`) runs the loops of an event serially, so its times say nothing about
+threads. After `cmsenv`:
+```
+cd $CMSSW_BASE/..
+B=mkFit-external/RecoTracker/MkFitCMS/standalone/Bench
+$B/bench-scan.sh -s $CMSSW_BASE/src -i /ceph/cms/store/user/matevz/mkfit/D121-2026-09/ttbar-PU200-D121-C22-100ev.bin \
+  -o bench-$(hostname -s)
+$B/bench-summary.py bench-$(hostname -s)/json
+$B/bench-plots.py -o bench-$(hostname -s)/plots --bench-html bench-$(hostname -s)/plots/bench.html \
+  bench-$(hostname -s)/json
+```
 
 ## Setting up standalone build
 
