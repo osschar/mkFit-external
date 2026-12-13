@@ -6,7 +6,8 @@
 #     -s <src>      source root for configure: RecoTracker/MkFitCore, RecoTracker/MkFitCMS and FWCore/Utilities,
 #                   without their standalone/ directories (a CMSSW src as in the README, or a standalone-src)
 #     -i <sample>   a .bin sample written against the geometry the build fetches (CMS-phase2.bin)
-#     -o <outdir>   build directories <outdir>/build-<tag>, JSON <outdir>/json, logs <outdir>/log
+#     -o <outdir>   build directories <outdir>/build-<tag>, JSON <outdir>/json, logs <outdir>/log; a run's files are
+#                   named <host>-<phase>-<tag>-<builder>-t<threads>-e<in flight>-n<events>[-r<run>]
 #     -n <events>   events per run in the isa, mpt and thr scans (def 20)
 #     -m <events>   events per run in the meif scan (def 1000)
 #     -r <runs>     runs of each point, interleaved: the whole phase is repeated (def 1)
@@ -40,11 +41,11 @@ while getopts "s:i:o:n:m:r:b:p:j:" opt; do
     b) BUILDERS=$OPTARG ;;
     p) PHASES=$OPTARG ;;
     j) JOBS=$OPTARG ;;
-    *) sed -n '2,27p' "$0"; exit 1 ;;
+    *) sed -n '2,28p' "$0"; exit 1 ;;
   esac
 done
 if [ -z "$SRC" ] || [ -z "$SAMPLE" ] || [ -z "$OUT" ] || [ ! -f "$SAMPLE" ]; then
-  sed -n '2,27p' "$0"
+  sed -n '2,28p' "$0"
   exit 1
 fi
 mkdir -p "$OUT/json" "$OUT/log"
@@ -93,7 +94,7 @@ build() {
 
 # run <tag> <builder> <threads> <events in flight> <events> <run number>; the run number is in the file name if -r > 1
 run() {
-  local name=$(hostname -s)-$1-$2-t$3-e$4-n$5
+  local name=$(hostname -s)-$p-$1-$2-t$3-e$4-n$5  # $p: the phase, so that two phases never write one file
   [ "$R" -gt 1 ] && name+=-r$6
   local args=(--geom CMS-phase2 --seed-input cmssw --num-iters-cmssw 1 --input-file "$SAMPLE" --loop-over-file
               --build-mimi --backward-fit --remove-dup --silent
