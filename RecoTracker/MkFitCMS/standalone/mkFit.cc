@@ -26,6 +26,7 @@
 //#define DEBUG
 #include "RecoTracker/MkFitCore/src/Debug.h"
 #include "RecoTracker/MkFitCMS/standalone/Shell.h"
+#include "RecoTracker/MkFitCMS/standalone/BenchmarkOutput.h"
 
 #include "RecoTracker/MkFitCore/src/MkFitTbb.h"
 #include "oneapi/tbb/task_arena.h"
@@ -59,6 +60,10 @@ static int g_build_ce_iter = 0;
 // parsing and applied to every iteration config at the end of initGeom(), like
 // --max-cands-per-seed.
 static std::vector<std::function<void(V2p2Params &)>> g_v2p2_setters;
+
+// --benchmark-output: a JSON summary of the run (machine, build, configuration, times), for timing scans.
+static std::string g_benchmark_output;
+static std::string g_command_line;
 
 //==============================================================================
 
@@ -268,6 +273,9 @@ void test_standard() {
     }
   }
 
+  BenchmarkRun bench;
+  bench.loadavg_start = benchmark_loadavg();
+
   constexpr int NT = 3;
   double t_sum[NT] = {0};
   double t_skip[NT] = {0};
@@ -404,6 +412,7 @@ void test_standard() {
 
               for (int i = 0; i < NT; ++i)
                 t_sum[i] += t_best[i];
+              bench.events.push_back({ev.evtID(), g_run_build_mimi ? t_best[2] : t_best[1]});
               if (evt > 0)
                 for (int i = 0; i < NT; ++i)
                   t_skip[i] += t_best[i];
@@ -453,6 +462,18 @@ void test_standard() {
     printf("Sum up of quality-val:\n");
     StdSeq::Quality::s_quality_sum.quality_print();
   }
+  if (!g_benchmark_output.empty()) {
+    const int ib = g_run_build_mimi ? 2 : 1;
+    bench.command_line = g_command_line;
+    bench.input_file = g_input_file;
+    bench.builder = g_run_build_mimi ? (Config::mimiUseV2p2 ? "mimi-v2p2" : "mimi") : g_run_build_ce ? "ce" : "default";
+    bench.event_loop_s = time;
+    bench.build_s = t_sum[ib];
+    bench.build_s_after_first_event = t_skip[ib];
+    bench.n_sim_tracks = simtrackstot.load();
+    bench.n_seed_tracks = seedstot.load();
+    write_benchmark_json(g_benchmark_output, bench);
+  }
   if (g_operation == "read") {
     data_file.close();
   }
@@ -495,6 +516,9 @@ int main(int argc, const char* argv[]) {
   __itt_pause();
 #endif
 
+  for (int a = 0; a < argc; ++a)
+    g_command_line += (a ? " " : "") + std::string(argv[a]);
+
   assert(sizeof(Track::Status) == 4 &&
          "To make sure this is true for icc and gcc<6 when mixing bools/ints in bitfields.");
 
@@ -527,6 +551,8 @@ int main(int argc, const char* argv[]) {
           "  --geom           <str>   geometry plugin to use (def: %s)\n"
           "  --silent                 suppress printouts inside event loop (def: %s)\n"
           "  --best-out-of    <int>   run test num times, report best time (def: %d)\n"
+          "  --benchmark-output <file>  write a JSON summary of the run to <file>: machine, build\n"
+          "                           (instruction set, MPT_SIZE), configuration and times (def: none)\n"
           "  --max-cands-per-seed <int>  override IterationParams::maxCandsPerSeed on every\n"
           "                           iteration config, forward AND backward (def: from the geometry)\n"
           "  --v2p2-extra-dq <float>  MkFinderV2p2 pre-selection: LEGACY compound knob, sets both dq\n"
@@ -829,6 +855,9 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--best-out-of") {
       next_arg_or_die(mArgs, i);
       Config::finderReportBestOutOfN = atoi(i->c_str());
+    } else if (*i == "--benchmark-output") {
+      next_arg_or_die(mArgs, i);
+      g_benchmark_output = *i;
     } else if (*i == "--input-file") {
       next_arg_or_die(mArgs, i);
       g_input_file = *i;
