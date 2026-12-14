@@ -27,7 +27,9 @@ def load(paths, combine=True):
             runs.append({
                 "host": j["host"]["name"].split(".")[0],
                 "cpu": j["host"]["cpu"],
-                "build": "%s/%d%s" % (b["isa"], b["mpt_size"], "" if b["intrinsics"] else "/noint"),
+                # The build's label, and the seeds per task when not the default 32 (they set how the work is split).
+                "build": "%s/%d%s%s" % (b["isa"], b["mpt_size"], "" if b["intrinsics"] else "/noint",
+                                        "" if r["seeds_per_task"] == 32 else "/spt%d" % r["seeds_per_task"]),
                 "isa": b["isa"], "mpt": b["mpt_size"], "intr": b["intrinsics"],
                 "builder": {"mimi-v2p2": "v2p2", "mimi": "v2"}.get(r["builder"], r["builder"]),
                 "thr": r["threads"], "eif": r["events_in_flight"], "n": n,
