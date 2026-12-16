@@ -209,6 +209,12 @@ namespace mkfit {
       }
     };
 
+    // The packed charge slot back from Hit::chargePerCM(), which is 0 for slot 0 and ((slot - 1) << 3) +
+    // kMinChargePerCM otherwise (Hit has no accessor for the slot), as CMSSW's MkFitTraceInputs recovers it.
+    std::uint8_t charge_slot_of_pcm(unsigned int cpcm) {
+      return cpcm == 0 ? 0 : ((cpcm - Hit::minChargePerCM()) >> 3) + 1;
+    }
+
     // Hits, Inputs and Geometry. Names, types and descriptions as in CMSSW's TraceRNTupleWriter.
     struct HitsTuple {
       KeyFields key;
@@ -218,7 +224,7 @@ namespace mkfit {
       std::shared_ptr<std::vector<std::array<float, 6>>> err;
       std::shared_ptr<std::vector<std::uint32_t>> detid;
       std::shared_ptr<std::vector<std::uint16_t>> det_in_layer, charge_pcm;
-      std::shared_ptr<std::vector<std::uint8_t>> span_rows, span_cols;
+      std::shared_ptr<std::vector<std::uint8_t>> span_rows, span_cols, charge_raw;
       std::unique_ptr<ROOT::RNTupleWriter> writer;
 
       void open(TDirectory &dir) {
@@ -238,6 +244,10 @@ namespace mkfit {
         charge_pcm = model->MakeField<std::vector<std::uint16_t>>("charge_pcm", "Hit::chargePerCM()");
         span_rows = model->MakeField<std::vector<std::uint8_t>>("span_rows", "Hit::spanRows()");
         span_cols = model->MakeField<std::vector<std::uint8_t>>("span_cols", "Hit::spanCols()");
+        charge_raw = model->MakeField<std::vector<std::uint8_t>>(
+            "charge_raw",
+            "the packed charge slot charge_pcm decodes; pixels: charge per cm in units of Hit::kPixelChargeUnit, 254 "
+            "that or more, 255 unknown");
         writer = ROOT::RNTupleWriter::Append(std::move(model), "Hits", dir, write_options());
       }
       void fill(const TraceFileEvent &ev, int p, const std::vector<TraceFileInputs::LayerHits> &v) {
@@ -255,6 +265,11 @@ namespace mkfit {
           *charge_pcm = l.charge_pcm;
           *span_rows = l.span_rows;
           *span_cols = l.span_cols;
+          // From charge_pcm, which decodes the same slot one to one, so that the row is whole also for hits that
+          // came without charge_raw.
+          charge_raw->resize(l.charge_pcm.size());
+          for (std::size_t k = 0; k < l.charge_pcm.size(); ++k)
+            (*charge_raw)[k] = charge_slot_of_pcm(l.charge_pcm[k]);
           writer->Fill();
         }
       }
@@ -990,6 +1005,12 @@ namespace mkfit {
         auto vCharge = reader->GetView<std::vector<std::uint16_t>>("charge_pcm");
         auto vRows = reader->GetView<std::vector<std::uint8_t>>("span_rows");
         auto vCols = reader->GetView<std::vector<std::uint8_t>>("span_cols");
+        // The packed charge slot, when the file has it (written since 2026-12-15, CMSSW 29d7661b855).
+        const bool has_raw = reader->GetDescriptor().FindFieldId("charge_raw") != ROOT::kInvalidDescriptorId;
+        using VU8 = ROOT::RNTupleView<std::vector<std::uint8_t>>;
+        std::unique_ptr<VU8> vRaw;
+        if (has_raw)
+          vRaw = std::make_unique<VU8>(reader->GetView<std::vector<std::uint8_t>>("charge_raw"));
         for_each_row(*reader, "Hits", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
           extras[e].has_hits = true;
           TraceFileInputs::LayerHits &l = extras[e].inputs.layers.emplace_back();
@@ -1006,9 +1027,12 @@ namespace mkfit {
           l.charge_pcm = vCharge(i);
           l.span_rows = vRows(i);
           l.span_cols = vCols(i);
+          if (has_raw)
+            l.charge_raw = (*vRaw)(i);
           const std::size_t n = l.idx.size();
           for (std::size_t s : {l.x.size(), l.y.size(), l.z.size(), l.err.size(), l.detid.size(), l.det_in_layer.size(),
-                                l.charge_pcm.size(), l.span_rows.size(), l.span_cols.size()})
+                                l.charge_pcm.size(), l.span_rows.size(), l.span_cols.size(),
+                                has_raw ? l.charge_raw.size() : n})
             if (s != n)
               throw std::runtime_error("trace_file_load_extras: a Hits entry with fields of different lengths");
         });
@@ -1187,9 +1211,15 @@ namespace mkfit {
     for (int i = 0; i < 6; ++i)
       a[i] = lr.err[k][i];
     Hit h(SVector3(lr.x[k], lr.y[k], lr.z[k]), err, mc_hit_id);
-    if (is_pixel)
-      h.setupAsPixel(lr.det_in_layer[k], lr.span_rows[k], lr.span_cols[k]);
-    else
+    if (is_pixel) {
+      // setupAsPixel() stores the charge over kPixelChargeUnit, rounded, so slot x kPixelChargeUnit stores the slot
+      // for 0 to kPixelChargeMax, and a negative charge stores kPixelChargeUnknown.
+      const int slot = lr.charge_raw.empty() ? Hit::kPixelChargeUnknown : lr.charge_raw[k];
+      h.setupAsPixel(lr.det_in_layer[k],
+                     lr.span_rows[k],
+                     lr.span_cols[k],
+                     slot == Hit::kPixelChargeUnknown ? -1.f : slot * Hit::kPixelChargeUnit);
+    } else
       h.setupAsStrip(lr.det_in_layer[k], lr.charge_pcm[k], lr.span_rows[k]);
     return h;
   }
@@ -1394,6 +1424,7 @@ namespace mkfit {
           r.charge_pcm.push_back(h.chargePerCM());
           r.span_rows.push_back(h.spanRows());
           r.span_cols.push_back(h.spanCols());
+          r.charge_raw.push_back(charge_slot_of_pcm(h.chargePerCM()));
         }
       }
       in.beam_spot = ev.beamSpot_;

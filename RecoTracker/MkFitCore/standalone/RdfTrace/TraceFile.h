@@ -35,7 +35,10 @@
 // - mkFit's inputs, when the writing job had them (cmsRun: the module
 //   MkFitTraceInputs), keyed like the records, with passes of their own: Hits
 //   (one entry per layer: layer, n_hits, and per hit idx, x, y, z, err,
-//   detid, det_in_layer, charge_pcm, span_rows, span_cols), Inputs (one entry
+//   detid, det_in_layer, charge_pcm, span_rows, span_cols, and in files since
+//   2026-12-15 charge_raw, the packed 8-bit charge slot that charge_pcm
+//   decodes: for a pixel hit its cluster charge per cm of sensor thickness in
+//   units of Hit::kPixelChargeUnit), Inputs (one entry
 //   per event: the beam spot bs_*, n_hits_pixel, n_hits_outer, the dead bins
 //   n_phi_bins, dead_layer, dead_q_bin, dead_phi_bin, and geom_md5,
 //   geom_version) and Geometry (one entry per distinct geometry: md5, version,
@@ -150,6 +153,10 @@ namespace mkfit {
       std::vector<std::uint32_t> detid;       // CMSSW DetId of the module
       std::vector<std::uint16_t> det_in_layer, charge_pcm;
       std::vector<std::uint8_t> span_rows, span_cols;
+      // The packed charge slot that charge_pcm decodes. For a pixel hit: the cluster charge per cm in units of
+      // Hit::kPixelChargeUnit, Hit::kPixelChargeMax for that or more, Hit::kPixelChargeUnknown when not known.
+      // Empty when the file has no charge_raw (written before 2026-12-15).
+      std::vector<std::uint8_t> charge_raw;
     };
     std::vector<LayerHits> layers;  // Hits
 
@@ -159,7 +166,9 @@ namespace mkfit {
     std::vector<int> dead_layer, dead_q_bin, dead_phi_bin;  // the EventOfHits' dead bins
     std::string geom_md5, geom_version;  // TrackerInfo::write_bin_file() of the writing job, and its stamp
 
-    // The Hit of entry k of layer row lr, as the writing job had it (mcHitID as given).
+    // The Hit of entry k of layer row lr, as the writing job had it (mcHitID as given). A pixel hit gets the charge
+    // slot of charge_raw, bit for bit; without charge_raw it gets Hit::kPixelChargeUnknown, as every pixel hit did
+    // before. A strip hit gets the charge of charge_pcm.
     Hit make_hit(const LayerHits &lr, int k, bool is_pixel, int mc_hit_id = -1) const;
   };
 
@@ -345,7 +354,8 @@ namespace mkfit {
   // candidateTracks_, its truth and its inputs. TruthSeeds gets the input seeds
   // (seedTracks_) with their labels as sim, as the sample gives a seed its sim
   // track (writeMemoryFile); best_sim stays -1. Hits get layerHits_ (idx the
-  // position in the layer, detid from Config::TrkInfo's module), Inputs the
+  // position in the layer, detid from Config::TrkInfo's module, charge_raw the
+  // slot recovered from Hit::chargePerCM()), Inputs the
   // beam spot, no dead bins, and the md5 of Config::TrkInfo as
   // trace_file_geometry_of() writes it.
   TraceFileExtras trace_file_extras_of(const Event &ev);
