@@ -20,7 +20,9 @@ The branches `v2p2-bench-trace` of trackreco/cmssw and trackreco/mkFit-external 
   is still read. `make` downloads a new D121 dump, `CMS-phase2.bin-v9-Run4D121`, in format 6 and with the material of
   CMSSW_20_1_0_pre6; a build directory from before switches to it at the next `make`. The material moved the results:
   on 100 events, with the MTV rule, the pT resolution was about 20 % better than with the old dump, v8, at about the
-  same efficiency. The timings in `Bench/RESULTS-2026-12.md` are with v8.
+  same efficiency. The timings in `Bench/RESULTS-2026-12.md` are with v8. Pixel hits carry their cluster charge
+  per cm of sensor thickness, in the hit's 8-bit charge slot, for the seeder's merged-cluster tag; it changes no
+  track.
 
 ## Commits
 
@@ -30,6 +32,7 @@ trackreco/cmssw, on top of #208 (4bd6e69):
 - 1e77003 three float expressions computed in float
 - 7c6da99 module shapes carry the pixel pitch
 - 4cba34d geometry file format 6, with the pitch
+- 590c299 pixel hits carry their cluster charge; the strip charge accessors are named for strips
 
 trackreco/mkFit-external, on top of #16 (038cfed):
 - cb988ac quality-val finds each track's seed through a link recorded at the export

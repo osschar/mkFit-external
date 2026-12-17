@@ -368,13 +368,13 @@ namespace mkfit {
 
         printf("  mcHitID=%-5d r=%7g x=%8g y=%8g z=%8g"
                "  sx=%10.4g sy=%10.4e sz=%10.4e sxy=%10.4e, mhl=%10.4e, delta=%10.4e"
-               "  chg_pcm=%u (%u - %u)\n",
+               "  chg_pcm=%g\n",
                hit.mcHitID(), hit.r(), hit.x(), hit.y(), hit.z(),
                std::sqrt(hit.exx()), std::sqrt(hit.eyy()), std::sqrt(hit.ezz()),
                std::sqrt(hit.exx() + hit.eyy()),
                mi.half_length,
                mi.half_length - std::sqrt(3)*std::sqrt(hit.exx() + hit.eyy()),
-               hit.chargePerCM(), hit.minChargePerCM(), hit.maxChargePerCM());
+               linfo.is_pixel() ? hit.pixelChargePerCM() : (float)hit.stripChargePerCM());
       }
     }
     printf("Total hits in all layers = %d; endcap strips: min_delta=%.5f  max_delta=%.5f\n",
