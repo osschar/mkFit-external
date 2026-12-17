@@ -23,6 +23,7 @@ The branches `v2p2-bench-trace` of trackreco/cmssw and trackreco/mkFit-external 
   same efficiency. The timings in `Bench/RESULTS-2026-12.md` are with v8. Pixel hits carry their cluster charge
   per cm of sensor thickness, in the hit's 8-bit charge slot, for the seeder's merged-cluster tag; it changes no
   track.
+- **17 December.** A build with `MPT_SIZE=1` compiles without editing `Makefile.config`.
 
 ## Commits
 
@@ -47,3 +48,7 @@ trackreco/mkFit-external, on top of #16 (038cfed):
 - 606bc8e the phase in a run's file names
 - 30a8a63 runs with other seeds per task kept apart
 - 409e253 README: simpler recipe, a change log, the results of December 2026
+- 0324d02 README: the change log as a dated history
+- d204314 `make` fetches the format-6 phase-2 geometry, v9
+- e9895ed the layer dump prints a hit's pixel or strip charge
+- 354f6c5 no `-Werror=array-bounds` at `MPT_SIZE=1`
