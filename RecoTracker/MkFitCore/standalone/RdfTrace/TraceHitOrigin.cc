@@ -100,7 +100,6 @@ namespace mkfit {
           seed_by_label.emplace((*seeds)[i].label(), i);
       for (const Track &c : ev.candidateTracks_) {
         TrackExtra extra(c.label());
-        extra.setmcTrackID(-1);
         auto si = seed_by_label.find(c.label());
         if (seeds && si != seed_by_label.end())
           extra.findMatchingSeedHits(c, (*seeds)[si->second], ev.layerHits_);

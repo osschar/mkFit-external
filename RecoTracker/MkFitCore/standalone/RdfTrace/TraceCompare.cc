@@ -927,7 +927,7 @@ namespace mkfit {
           if (!e_eq)
             ++n_term_max[part][worst_t];
           qe[part].add(worst);
-          n_packed_eq += h.detIDinLayer() == ha.detIDinLayer() && h.chargePerCM() == ha.chargePerCM() &&
+          n_packed_eq += h.detIDinLayer() == ha.detIDinLayer() && h.stripChargePerCM() == ha.stripChargePerCM() &&
                          h.spanRows() == ha.spanRows() && h.spanCols() == ha.spanCols();
           n_detid_eq += ti[r.layer].module_info(h.detIDinLayer()).detid == r.detid[k];
         }

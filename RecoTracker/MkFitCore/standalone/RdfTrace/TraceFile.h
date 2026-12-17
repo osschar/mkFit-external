@@ -355,7 +355,7 @@ namespace mkfit {
   // (seedTracks_) with their labels as sim, as the sample gives a seed its sim
   // track (writeMemoryFile); best_sim stays -1. Hits get layerHits_ (idx the
   // position in the layer, detid from Config::TrkInfo's module, charge_raw the
-  // slot recovered from Hit::chargePerCM()), Inputs the
+  // slot recovered from Hit::stripChargePerCM()), Inputs the
   // beam spot, no dead bins, and the md5 of Config::TrkInfo as
   // trace_file_geometry_of() writes it.
   TraceFileExtras trace_file_extras_of(const Event &ev);
