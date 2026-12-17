@@ -209,10 +209,10 @@ namespace mkfit {
       }
     };
 
-    // The packed charge slot back from Hit::chargePerCM(), which is 0 for slot 0 and ((slot - 1) << 3) +
-    // kMinChargePerCM otherwise (Hit has no accessor for the slot), as CMSSW's MkFitTraceInputs recovers it.
+    // The packed charge slot back from Hit::stripChargePerCM(), which is 0 for slot 0 and ((slot - 1) << 3) +
+    // kStripMinChargePerCM otherwise (Hit has no accessor for the slot), as CMSSW's MkFitTraceInputs recovers it.
     std::uint8_t charge_slot_of_pcm(unsigned int cpcm) {
-      return cpcm == 0 ? 0 : ((cpcm - Hit::minChargePerCM()) >> 3) + 1;
+      return cpcm == 0 ? 0 : ((cpcm - Hit::stripMinChargePerCM()) >> 3) + 1;
     }
 
     // Hits, Inputs and Geometry. Names, types and descriptions as in CMSSW's TraceRNTupleWriter.
@@ -241,7 +241,7 @@ namespace mkfit {
             "err", "Hit::errArray(), the symmetric 3x3 covariance: xx, xy, yy, xz, yz, zz");
         detid = model->MakeField<std::vector<std::uint32_t>>("detid", "the CMSSW DetId of the hit's module");
         det_in_layer = model->MakeField<std::vector<std::uint16_t>>("det_in_layer", "Hit::detIDinLayer()");
-        charge_pcm = model->MakeField<std::vector<std::uint16_t>>("charge_pcm", "Hit::chargePerCM()");
+        charge_pcm = model->MakeField<std::vector<std::uint16_t>>("charge_pcm", "Hit::stripChargePerCM()");
         span_rows = model->MakeField<std::vector<std::uint8_t>>("span_rows", "Hit::spanRows()");
         span_cols = model->MakeField<std::vector<std::uint8_t>>("span_cols", "Hit::spanCols()");
         charge_raw = model->MakeField<std::vector<std::uint8_t>>(
@@ -1238,7 +1238,7 @@ namespace mkfit {
     for (int l = 0; l < (int)ev.layerHits_.size(); ++l) {
       for (int i = 0; i < (int)ev.layerHits_[l].size(); ++i) {
         const Hit &hit = ev.layerHits_[l][i];
-        const unsigned int packed[4] = {hit.detIDinLayer(), hit.chargePerCM(), hit.spanRows(), hit.spanCols()};
+        const unsigned int packed[4] = {hit.detIDinLayer(), hit.stripChargePerCM(), hit.spanRows(), hit.spanCols()};
         add(&l, sizeof(l));
         add(&i, sizeof(i));
         add(hit.posArray(), 3 * sizeof(float));
@@ -1421,10 +1421,10 @@ namespace mkfit {
           r.err.push_back({{e[0], e[1], e[2], e[3], e[4], e[5]}});
           r.detid.push_back((int)h.detIDinLayer() < li.n_modules() ? li.module_info(h.detIDinLayer()).detid : 0);
           r.det_in_layer.push_back(h.detIDinLayer());
-          r.charge_pcm.push_back(h.chargePerCM());
+          r.charge_pcm.push_back(h.stripChargePerCM());
           r.span_rows.push_back(h.spanRows());
           r.span_cols.push_back(h.spanCols());
-          r.charge_raw.push_back(charge_slot_of_pcm(h.chargePerCM()));
+          r.charge_raw.push_back(charge_slot_of_pcm(h.stripChargePerCM()));
         }
       }
       in.beam_spot = ev.beamSpot_;
