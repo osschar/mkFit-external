@@ -16,6 +16,11 @@ The branches `v2p2-bench-trace` of trackreco/cmssw and trackreco/mkFit-external 
   times now. v2p2 thread numbers from earlier standalone builds are not valid.
 - **14 December.** Three calculations in MkFitCore were done in double precision by mistake; they are float now,
   with the same results. The build recipe is simpler: no `git cms-merge-topic`, and updates with `git pull`.
+- **16 December.** Added the pixel pitch to the module shapes, and a geometry file format, 6, that stores it; format 5
+  is still read. `make` downloads a new D121 dump, `CMS-phase2.bin-v9-Run4D121`, in format 6 and with the material of
+  CMSSW_20_1_0_pre6; a build directory from before switches to it at the next `make`. The material moved the results:
+  on 100 events, with the MTV rule, the pT resolution was about 20 % better than with the old dump, v8, at about the
+  same efficiency. The timings in `Bench/RESULTS-2026-12.md` are with v8.
 
 ## Commits
 
@@ -23,6 +28,8 @@ trackreco/cmssw, on top of #208 (4bd6e69):
 - ab6e33a duplicate cleaners compare tracks whatever their labels
 - 6356fe7 v2p2's counters go into the per-event trace record (needs mkFit-external aa46d97)
 - 1e77003 three float expressions computed in float
+- 7c6da99 module shapes carry the pixel pitch
+- 4cba34d geometry file format 6, with the pitch
 
 trackreco/mkFit-external, on top of #16 (038cfed):
 - cb988ac quality-val finds each track's seed through a link recorded at the export

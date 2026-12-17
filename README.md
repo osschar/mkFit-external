@@ -47,7 +47,8 @@ cd standalone
 make WITH_ROOT=1 -j 16
 ```
 
-`make` downloads the geometry `CMS-phase2.bin`, the D121 dump `CMS-phase2.bin-v8-Run4D121` (md5 bb0b2217...). The
+`make` downloads the D121 geometry dump `CMS-phase2.bin-v9-Run4D121` (format 6, md5 366b213c...) and links
+`CMS-phase2.bin` to it; a build directory made before 16 December switches to it at the next `make`. The
 samples are in `/ceph/cms/store/user/matevz/mkfit/D121-2026-09/`: `ttbar-PU200-D121-C22-100ev.bin`,
 `ttbar-noPU-D121-C22-100ev.bin`, and `ttbar-PU200-D121-C22-100ev-rt.bin` with the CMSSW tracks for
 `--read-cmssw-tracks`. The geometry files in that directory are older formats, which this code rejects, and the
@@ -62,10 +63,12 @@ export LD_LIBRARY_PATH=.:${LD_LIBRARY_PATH}
 ```
 The last lines, with the release's gcc 14.4.1:
 ```
-found tracks=47320  in pT 10%=46575  in pT 20%=47233     no_mc_assoc=93532
-  nH >= 80% =41957  in pT 10%=41534  in pT 20%=41914
+found tracks=49732  in pT 10%=48917  in pT 20%=49634     no_mc_assoc=91120
+  nH >= 80% =45046  in pT 10%=44485  in pT 20%=44987
 ```
-A build with gcc 16.2 gives 47322 and 41959: 10 of the 20 events differ by 1 or 2 tracks.
+A build with gcc 16.2 gives 49736 and 45047: 3 of the 20 events differ by 1 or 2 tracks. With the older dump, v8,
+the numbers were 47320 and 41957: v9 carries the material of CMSSW_20_1_0_pre6
+([change log](CHANGES-v2p2-bench-trace.md), 16 December).
 
 The branch's base is in CMSSW_20_1_0_pre6, and these five packages are the same in both, so the checkout is the
 release plus the branch. To update, pull both checkouts together, since two of the commits need each other, then

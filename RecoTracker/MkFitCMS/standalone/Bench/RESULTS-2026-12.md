@@ -7,7 +7,8 @@ the clone engine with V2 hit selection (`--build-mimi`). Sample `ttbar-PU200-D12
 event, without the first event. "Event loop" is the whole loop per event: reading, hit loading, seed cleaning, forward
 search, backward fit, backward search and duplicate removal.
 
-Builds without ROOT and without the trace, with the gcc (14.4.1) and TBB of CMSSW_20_1_0_pre6.
+Builds without ROOT and without the trace, with the gcc (14.4.1) and TBB of CMSSW_20_1_0_pre6. Geometry: the dump
+`CMS-phase2.bin-v8-Run4D121`, which `make` downloaded until 16 December.
 
 | host | CPU | cores, hardware threads | instruction sets | conditions |
 |---|---|---|---|---|

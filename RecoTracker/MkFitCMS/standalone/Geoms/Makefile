@@ -14,6 +14,7 @@ TGTS := $(addprefix ../, $(addsuffix .so, ${TGTS}))
 
 GEO_phase1_BIN = ../CMS-phase1.bin
 GEO_phase2_BIN = ../CMS-phase2.bin
+GEO_phase2_DUMP = CMS-phase2.bin-v9-Run4D121
 
 vpath %.cc ${EXTDIR}/mkfit-geom-cms-phase1 ${EXTDIR}/mkfit-geom-cms-phase2
 
@@ -31,9 +32,13 @@ all: ${TGTS} ${GEO_phase1_BIN} ${GEO_phase2_BIN}
 ${GEO_phase1_BIN}:
 	curl http://xrd-cache-1.t2.ucsd.edu/matevz/PKF/CMS-phase1.bin -o $@
 
-# The geometry dump in format 5 (TrackerInfo::read_bin_file() rejects older formats), D121, 2026-10-23.
-${GEO_phase2_BIN}:
-	curl -f http://xrd-cache-1.t2.ucsd.edu/matevz/PKF/CMS-phase2.bin-v8-Run4D121 -o $@
+# The D121 geometry dump in format 6 (with the module pitch), CMSSW_20_1_0_pre6's material, 2026-12-15.
+# CMS-phase2.bin links to it, so a build directory with an older dump switches at the next make.
+../${GEO_phase2_DUMP}:
+	curl -f http://xrd-cache-1.t2.ucsd.edu/matevz/PKF/${GEO_phase2_DUMP} -o $@
+
+${GEO_phase2_BIN}: ../${GEO_phase2_DUMP}
+	ln -sfn ${GEO_phase2_DUMP} $@
 
 ifeq ($(filter clean distclean, ${MAKECMDGOALS}),)
 include ${DEPS}
