@@ -86,8 +86,6 @@ build() {
   elif [ "$4" = 0 ]; then
     sed -i "s/^USE_INTRINSICS := .*/USE_INTRINSICS :=/" "$c"
   fi
-  # As Makefile.config says: with MPT_SIZE 1, gcc reports out-of-bounds subscripts in the packers.
-  [ "$3" = 1 ] && sed -i 's/^  CXXFLAGS += -Werror=array-bounds/  # CXXFLAGS += -Werror=array-bounds/' "$c"
   echo "bench-scan: building $1"
   (cd "$d" && make -j "$JOBS" > build.log 2>&1) || { echo "bench-scan: build $1 FAILED, skipped: $d/build.log"; return 1; }
 }
