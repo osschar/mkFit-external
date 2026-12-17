@@ -100,7 +100,7 @@ namespace mkfit {
 
   void probe_track_eff_event(const Event *ev) {
     if (ev == nullptr) return;
-    for (const Track &c : ev->candidateTracks_) {
+    for (const Track &c : ev->fitTracks_) {
       ++g_te_ntrk;
       auto si = ev->simInfoForTrack(c);
       if (!si.is_set()) { ++g_te_nolbl; continue; }
@@ -443,7 +443,7 @@ namespace mkfit {
   void probe_eff_ref(const char *cfg) { g_ve_ref = cfg; }
   void probe_eff_ref2(const char *cfg) { g_ve_ref2 = cfg; }
 
-  // tracks is the collection under test. It is candidateTracks_ for a v2p2
+  // tracks is the collection under test. It is fitTracks_ for a v2p2
   // configuration and cmsswTracks_ for the production reference; everything else
   // -- selection, association rule, seed-hit exclusion -- is identical, which is
   // the only way the two can be put on one axis.
@@ -617,7 +617,7 @@ namespace mkfit {
 
   void probe_eff_event(const Event *ev, const char *cfg) {
     if (ev == nullptr) return;
-    ve_accumulate(ev, ev->candidateTracks_, ve_cfg(cfg));
+    ve_accumulate(ev, ev->fitTracks_, ve_cfg(cfg));
   }
 
   // The production reference: whatever tracking the job that wrote the ntuple
@@ -1206,7 +1206,7 @@ namespace mkfit {
     int ci = std::find(g_td_cfg.begin(), g_td_cfg.end(), std::string(cfg)) - g_td_cfg.begin();
     if (ci == (int) g_td_cfg.size()) g_td_cfg.push_back(cfg);
     std::map<int, std::pair<int, const Track *>> best;
-    for (const Track &c : ev->candidateTracks_) {
+    for (const Track &c : ev->fitTracks_) {
       TrackExtra extra(c.label());
       extra.setMCTrackIDInfo(c, ev->layerHits_, ev->simHitsInfo_, ev->simTracks_, false, false);
       const int mc = extra.mcTrackID();

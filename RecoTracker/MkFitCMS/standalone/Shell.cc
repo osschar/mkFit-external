@@ -394,6 +394,9 @@ namespace mkfit {
         itconf.m_duplicate_cleaner(out_tracks, itconf, trackerInfo, eoh.refBeamSpot());
       }
 
+      // The final tracks, for the probes and the trace analyses.
+      ctx.ev->fitTracks_ = out_tracks;
+
       printf("Shell::ProcessEvent post remove-duplicates: %d comb-cands\n", (int) out_tracks.size());
 
       // Do not clear ... useful for debugging / printouts!

@@ -448,7 +448,7 @@ namespace mkfit {
   void probe_dalpha_add_event(const Event *ev, int which, float pt_min) {
     if (ev == nullptr) { printf("probe_dalpha_add_event: null event\n"); return; }
     const TrackVec &tv = (which == 1) ? ev->simTracks_
-                       : (which == 2) ? ev->candidateTracks_
+                       : (which == 2) ? ev->fitTracks_
                                       : ev->cmsswTracks_;
     // R_c [cm] = pT / (0.01 * sol * B)
     const double inv_k = 0.01 * (double)Const::sol * Config::Bfield;

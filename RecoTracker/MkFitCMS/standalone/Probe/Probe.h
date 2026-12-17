@@ -62,7 +62,7 @@ namespace mkfit {
   //
   // Accumulates across events; call probe_dalpha_reset() first, then
   // probe_dalpha_add_event(ev) per event, then probe_dalpha_write(file).
-  // `which`: 0 = cmsswTracks_, 1 = simTracks_, 2 = candidateTracks_.
+  // `which`: 0 = cmsswTracks_, 1 = simTracks_, 2 = fitTracks_.
   void probe_dalpha_reset();
   void probe_dalpha_add_event(const Event *ev, int which = 0, float pt_min = 0.5f);
   void probe_dalpha_write(const char *out_file = "probe-dalpha.root");

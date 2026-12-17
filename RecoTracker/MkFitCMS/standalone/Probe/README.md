@@ -52,8 +52,13 @@ The trace probes take a seed's truth from the trace's own copy of the seeds,
 which `Event::build_trace_maps_etc()` makes. `s.ProcessEventStd()` and
 `s.ProcessEventHlt()` call it at their end, and with them every driver built on
 them (`s.TraceFwdSearch()`, `s.LoopNEventsHlt()`, ...). `s.ProcessEvent()` and
-`s.ProcessEventSimSeeded()` do not, as they do not publish their tracks into
-`candidateTracks_`; after them the trace probes say so and record no seed truth.
+`s.ProcessEventSimSeeded()` do not; after them the trace probes say so and record
+no seed truth.
+
+The probes of the final tracks (`probe_eff_ev()`, `probe_te_ev()`,
+`probe_trkdump_ev()`) read `fitTracks_`, which the shell fills after the
+duplicate cleaner. `candidateTracks_` holds the tracks as exported, before the
+cleaner, for quality-val and the trace.
 
 The scripts run from a build directory and load `probe.C` themselves:
 

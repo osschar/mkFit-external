@@ -165,6 +165,8 @@ namespace mkfit {
     std::vector<std::vector<uint64_t>> layerHitMasks_;  //aligned with layerHits_
     MCHitInfoVec simHitsInfo_;
 
+    // candidateTracks_: the tracks as exported, before the duplicate cleaner. fitTracks_: the final tracks, after the
+    // backward fit and the duplicate cleaner where they run; the drivers fill it only with --backward-fit.
     TrackVec simTracks_, seedTracks_, candidateTracks_, fitTracks_;
     TrackVec cmsswTracks_;
 

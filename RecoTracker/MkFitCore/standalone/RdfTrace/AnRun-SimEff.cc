@@ -26,7 +26,7 @@
 // matters on a difference is the spread of the per-EVENT difference between two
 // configurations, which is a join across separate runs on event id, not a
 // projection within one -- and the Event only ever holds the last
-// configuration's candidateTracks_. That half lives in mkfit::probe_eff_*.
+// configuration's fitTracks_. That half lives in mkfit::probe_eff_*.
 
 namespace {
   // sim label -> number of reco tracks associated to it by quality-val's rule,
@@ -39,7 +39,7 @@ namespace {
     if (seeds)
       for (int i = 0; i < (int) seeds->size(); ++i)
         seed_by_label.emplace((*seeds)[i].label(), i);
-    for (const mkfit::Track &c : ev->candidateTracks_) {
+    for (const mkfit::Track &c : ev->fitTracks_) {
       mkfit::TrackExtra extra(c.label());
       auto si = seed_by_label.find(c.label());
       if (seeds && si != seed_by_label.end())
@@ -162,7 +162,7 @@ void AnRun::RunSimTrackEfficiency() {
             "  the eta and pT PLOTS each release their own cut, which is why their\n"
             "  integrals are larger.\n");
   an_printf("  A configuration COMPARISON does not belong here -- the Event holds only the\n"
-            "  last configuration's candidateTracks_, and a paired error bar is a join\n"
+            "  last configuration's fitTracks_, and a paired error bar is a join\n"
             "  across runs on event id. That is mkfit::probe_eff_*.\n");
 }
 
