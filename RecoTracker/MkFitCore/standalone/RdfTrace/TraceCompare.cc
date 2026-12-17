@@ -294,18 +294,21 @@ namespace mkfit {
             std::abs(double(a) - double(b)) / std::max({std::abs(double(a)), std::abs(double(b)), double(floor)});
         mx = std::max(mx, r);
       }
+      // Parameter differences in units of A's CCS sigmas on the plane perpendicular to the track
+      // (TrackState::errCCS(momDir())); the covariance compared as stored, the 5x5 curvilinear matrix.
       void tstate(const TrackState &a, const TrackState &b) {
+        const TrackErrCCS ca = a.errCCS(a.momDir());
         for (int i = 0; i < 6; ++i) {
           ++n.n_float;
           const float pa = a.parameters[i], pb = b.parameters[i];
           if (pa == pb)
             continue;
           neq("state.par");
-          const double s = std::sqrt(std::abs(double(a.errors.At(i, i))));
+          const double s = std::sqrt(std::abs(double(ca(i, i))));
           const double r = std::abs(double(pa) - double(pb)) / (s > 0 ? s : 1e-30);
           n.par_sig = std::max(n.par_sig, r);
         }
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 5; ++i)
           for (int j = 0; j <= i; ++j) {
             ++n.n_float;
             const float ea = a.errors.At(i, j), eb = b.errors.At(i, j);
@@ -489,7 +492,9 @@ namespace mkfit {
     // Printing for the detailed view.
     //==========================================================================
 
+    // sig: the CCS sigmas on the plane perpendicular to the track (TrackState::errCCS(momDir())).
     void print_tstate(FILE *f, const char *pfx, const TrackState &s) {
+      const TrackErrCCS e = s.errCCS(s.momDir());
       fprintf(f,
               "%s q=%+d par=(%.9g, %.9g, %.9g, %.9g, %.9g, %.9g) sig=(%.4g, %.4g, %.4g, %.4g, %.4g, %.4g)\n",
               pfx,
@@ -500,12 +505,12 @@ namespace mkfit {
               s.parameters[3],
               s.parameters[4],
               s.parameters[5],
-              std::sqrt(s.errors.At(0, 0)),
-              std::sqrt(s.errors.At(1, 1)),
-              std::sqrt(s.errors.At(2, 2)),
-              std::sqrt(s.errors.At(3, 3)),
-              std::sqrt(s.errors.At(4, 4)),
-              std::sqrt(s.errors.At(5, 5)));
+              std::sqrt(e(0, 0)),
+              std::sqrt(e(1, 1)),
+              std::sqrt(e(2, 2)),
+              std::sqrt(e(3, 3)),
+              std::sqrt(e(4, 4)),
+              std::sqrt(e(5, 5)));
     }
 
     void print_state_full(FILE *f, const Side &S, const char *name, int sid) {
@@ -1294,8 +1299,9 @@ namespace mkfit {
       c.tstate(a, b);
       int worst = -1;
       double wv = -1;
+      const TrackErrCCS ca = a.errCCS(a.momDir());
       for (int p = 0; p < 6; ++p) {
-        const double s = std::sqrt(std::abs(double(a.errors.At(p, p))));
+        const double s = std::sqrt(std::abs(double(ca(p, p))));
         const double r = std::abs(double(a.parameters[p]) - b.parameters[p]) / (s > 0 ? s : 1e-30);
         if (r > wv) {
           wv = r;
@@ -1328,7 +1334,8 @@ namespace mkfit {
           if (b_of_a[i] < 0)
             continue;
           const TrackState &a = sa_v[i].state(), &b = sb_v[b_of_a[i]].state();
-          const double sa = std::sqrt(std::abs(double(a.errors.At(p, p)))), sb = std::sqrt(std::abs(double(b.errors.At(p, p))));
+          const double sa = std::sqrt(std::abs(double(a.errCCS(a.momDir())(p, p)))),
+                       sb = std::sqrt(std::abs(double(b.errCCS(b.momDir())(p, p))));
           if (sb > 0)
             qr.add(sa / sb);
           if (sa > 0)
