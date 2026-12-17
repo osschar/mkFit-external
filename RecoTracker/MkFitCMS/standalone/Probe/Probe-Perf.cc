@@ -548,7 +548,7 @@ namespace mkfit {
     // seeded ones, which is what MTV means by efficiency. The seeded subset is
     // counted alongside so the seeding ceiling is visible rather than assumed.
     //
-    // Selection, CMSSW TrackingParticleSelector's shape: findable, the production
+    // Selection, CMSSW TrackingParticleSelector's shape: charged, findable, the production
     // vertex central (tip < 3.5 cm, lip < 30 cm), and at least 4 distinct layers,
     // since a seed needs four and a sim track with fewer is not reconstructible
     // by this algorithm at all. The eta and pT cuts are applied per axis inside
@@ -557,7 +557,7 @@ namespace mkfit {
     for (int L = 0; L < nsim; ++L) {
       const Track &st = ev->simTracks_[L];
       const float ae = std::abs(st.momEta()), pt = st.pT();
-      if (!st.isFindable()) continue;
+      if (st.charge() == 0 || !st.isFindable()) continue;
       if (g_ve_signal_only && st.prodType() != Track::ProdType::Signal) continue;
       if (std::hypot(st.x(), st.y()) > 3.5f || std::abs(st.z()) > 30.0f) continue;
       if (ae >= 3.0f || pt < ve_pt_edge[0]) continue;

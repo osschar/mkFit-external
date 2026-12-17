@@ -33,17 +33,17 @@ namespace {
   // 2*mccount >= nCandHits over the non-seed hits.
   ROOT::RVec<int> an_sim_assoc_counts(const mkfit::Event *ev) {
     ROOT::RVec<int> n(ev->simTracks_.size(), 0);
-    const mkfit::TrackVec *seeds = nullptr;
-    try { seeds = &ev->currentSeedTracks(); } catch (...) { seeds = nullptr; }
+    // The trace's copy of the event's seeds. currentSeedTracks() points at the seed vector of the shell's worker slot,
+    // which the slot's next event reuses and which is freed before the analyses run.
+    const mkfit::TrackVec &seeds = ev->trSeeds_;
     std::map<int, int> seed_by_label;
-    if (seeds)
-      for (int i = 0; i < (int) seeds->size(); ++i)
-        seed_by_label.emplace((*seeds)[i].label(), i);
+    for (int i = 0; i < (int) seeds.size(); ++i)
+      seed_by_label.emplace(seeds[i].label(), i);
     for (const mkfit::Track &c : ev->fitTracks_) {
       mkfit::TrackExtra extra(c.label());
       auto si = seed_by_label.find(c.label());
-      if (seeds && si != seed_by_label.end())
-        extra.findMatchingSeedHits(c, (*seeds)[si->second], ev->layerHits_);
+      if (si != seed_by_label.end())
+        extra.findMatchingSeedHits(c, seeds[si->second], ev->layerHits_);
       extra.setMCTrackIDInfo(c, ev->layerHits_, ev->simHitsInfo_, ev->simTracks_, false, false);
       const int mc = extra.mcTrackID();
       if (mc >= 0 && mc < (int) n.size()) ++n[mc];
@@ -55,10 +55,9 @@ namespace {
   // since a track with no seed cannot be found.
   ROOT::RVec<int> an_sim_seed_counts(const mkfit::Event *ev) {
     ROOT::RVec<int> n(ev->simTracks_.size(), 0);
-    const mkfit::TrackVec *seeds = nullptr;
-    try { seeds = &ev->currentSeedTracks(); } catch (...) { return n; }
-    for (int i = 0; i < (int) seeds->size(); ++i) {
-      const int sl = ev->simInfoForCurrentSeed(i).label;
+    // The trace's copy of the event's seeds, as in an_sim_assoc_counts().
+    for (const mkfit::Track &s : ev->trSeeds_) {
+      const int sl = ev->simInfoForTrack(s).label;
       if (sl >= 0 && sl < (int) n.size()) ++n[sl];
     }
     return n;
@@ -85,13 +84,15 @@ void AnRun::RunSimTrackEfficiency() {
     .Define("sim_vy",     EV_MAP(simTracks_, y()))
     .Define("sim_vz",     EV_MAP(simTracks_, z()))
     .Define("sim_findable", EV_MAP(simTracks_, isFindable()))
+    .Define("sim_q",      EV_MAP(simTracks_, charge()))
     .Define("sim_nassoc", an_sim_assoc_counts, {"event"})
     .Define("sim_nseed",  an_sim_seed_counts,  {"event"})
 
     .Define("sim_aeta",   "abs(sim_eta)")
     // TrackingParticleSelector's "central": tip < 3.5 cm, lip < 30 cm.
     .Define("sim_central", "sqrt(sim_vx*sim_vx + sim_vy*sim_vy) < 3.5f && abs(sim_vz) < 30.0f")
-    .Define("sim_base",   "sim_findable && sim_central && sim_nlay >= 4 && sim_aeta < 3.0f && sim_pt > 0.2f")
+    // MTV selects charged particles only.
+    .Define("sim_base",   "sim_q != 0 && sim_findable && sim_central && sim_nlay >= 4 && sim_aeta < 3.0f && sim_pt > 0.2f")
     .Define("sim_found",  "sim_nassoc > 0")
     .Define("sim_seeded", "sim_nseed > 0")
     // MTV releases the cut on the plotted variable, and only that one.
@@ -152,7 +153,7 @@ void AnRun::RunSimTrackEfficiency() {
   }
 
   an_printf("\n=== per-sim-track efficiency, MTV selection (|eta| < 2.5, pT > 0.9,\n"
-            "    central vertex, >= 4 layers; the cut on the plotted variable released) ===\n");
+            "    charged, central vertex, >= 4 layers; the cut on the plotted variable released) ===\n");
   an_printf("  selected sim tracks : %d\n", n_sel.GetValue());
   an_printf("  ... seeded          : %d   (%.2f%%)\n", n_seeded.GetValue(),
             n_sel.GetValue() ? 100.0*n_seeded.GetValue()/n_sel.GetValue() : 0.0);

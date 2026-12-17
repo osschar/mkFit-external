@@ -292,7 +292,7 @@ void AnRun::RunMetaVsSeedDuplicateCheck() {
   auto r = (*m_rdf_event)
   .Define("meta_seed", EV_MAP(trCandMetas_, seed))
   .Define("n_metas", "(int) meta_id.size()")
-  .Define("n_seeds", "(int) seed_pt.size()")
+  .Define("n_seeds", [](const mkfit::Event* ev) { return (int) ev->trSeeds_.size(); }, {"event"})
   .Define("n_unique_seeds",
         [](const ROOT::RVec<int>& v) -> int {
           std::set<int> s(v.begin(), v.end());
@@ -864,22 +864,28 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
         ev->trCandStates_, [](auto& s) { return s.state.errCCS(s.state.momDir())(I, I); }, idx_vec); \
   }, { "event", "stage2_root_state_id" }
 
+  // A candidate without a backward search has stage_ids[2] = -1. valid_s2 is over all candidates; the columns from
+  // s2_meta_id on are over those with a stage-2 root state only.
   auto r = (*m_rdf_event)
-  .Define("seed_id", EV_GATHER(trCandMetas_, seed, "meta_id"))
-  .Define("sim_id", EV_GATHER(trCandMetas_, sim, "meta_id"))
   .Define("stage2_idx", EV_GATHER(trCandMetas_, stage_ids[2], "meta_id"))
-  .Define("stage2_root_state_id",
+  .Define("stage2_root_all",
     [](const mkfit::Event* ev, const ROOT::RVec<int>& stage2_idx) {
       ROOT::RVec<int> root_ids(stage2_idx.size());
       for (size_t i = 0; i < stage2_idx.size(); ++i) {
-        root_ids[i] = ev->trCandStages_[stage2_idx[i]].root_state_id;
+        root_ids[i] = (stage2_idx[i] >= 0 && stage2_idx[i] < (int)ev->trCandStages_.size())
+                      ? ev->trCandStages_[stage2_idx[i]].root_state_id
+                      : -1;
       }
       return root_ids;
     }, {"event", "stage2_idx"})
-   .Define("seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "meta_id"))
+  .Define("valid_s2", "stage2_root_all >= 0")
+  .Define("s2_meta_id", "meta_id[valid_s2]")
+  .Define("stage2_root_state_id", "stage2_root_all[valid_s2]")
+  .Define("seed_id", EV_GATHER(trCandMetas_, seed, "s2_meta_id"))
+  .Define("sim_id", EV_GATHER(trCandMetas_, sim, "s2_meta_id"))
+   .Define("seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "s2_meta_id"))
    .Define("seed_eta", EV_GATHER(trSeeds_, momEta(), "seed_id"))
   .Define("seed_pt", EV_GATHER(trSeeds_, pT(), "seed_id"))
-  .Define("valid_s2", "stage2_root_state_id >= 0")
   // Extract 6 diagonal covariance elements, CCS on the plane perpendicular to the track (S2_COV_CCS above)
   .Define("cov_00", S2_COV_CCS(0))
   .Define("cov_11", S2_COV_CCS(1))
@@ -963,7 +969,7 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
 
   // First read -- this is what actually runs the loop, for h_valid and all the
   // Stats and canvas histograms booked above.
-  an_printf("Valid S2 candidates: %.0f\n", h_valid->Integral());
+  an_printf("Valid S2 candidates: %.0f of %.0f\n", h_valid->GetBinContent(2), h_valid->Integral());
 
   for (int i = 0; i < 6; ++i) {
     an_printf("Cov[%d][%d]: log10 mean=%8.4f rms=%7.4f | raw mean=%.4e min=%.4e max=%.4e\n",

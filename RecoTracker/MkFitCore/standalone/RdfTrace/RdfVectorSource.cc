@@ -185,7 +185,8 @@ namespace mkfit {
     return ROOT::RDataFrame(std::make_unique<VectorBackedRDataSource<Track>>(&tvec));
   }
   ROOT::RDataFrame RdfVectorSources::MakeSeedDF(const Event &ev) {
-    return MakeTrackDF(*ev.currentSeedTracks_);
+    // The trace's copy of the seeds, as in AnRun-SimEff.cc.
+    return MakeTrackDF(ev.trSeeds_);
   }
 
   #pragma endregion
