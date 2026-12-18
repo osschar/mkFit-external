@@ -237,7 +237,7 @@ namespace mkfit {
 #ifdef MKFIT_TRACE
     void TraceFwdSearch(int Nevents = -1, const char *prefix = "mkfit-fwd", int n_thr = 1);
     // TraceFwdSearch() with a digest of each event's trace written to fname, for
-    // comparing two builds (RdfTrace/TraceDigest.h). The AnRun analysis runs only
+    // comparing two builds (CmsJuice/Trace/interface/TraceDigest.h). The AnRun analysis runs only
     // with a prefix.
     void TraceDigest(int Nevents = -1, const char *fname = "trace-digest.txt", const char *prefix = nullptr,
                      int n_thr = 1);
