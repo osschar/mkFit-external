@@ -88,8 +88,8 @@ Example:
 
 ## Trace files: a trace from cmsRun
 
-`TraceFile.{h,cc}` read and write the layout of CMSSW's `MkFitFWFF/Trace`
-(`TraceRNTupleWriter`, the cmsRun service `MkFitTraceWriter`): one RNTuple per
+`TraceFile.{h,cc}` read and write the layout of CmsJuice's `MkFit` package
+(`JuiceWriter`, the cmsRun service `MkFitJuiceWriter`): one RNTuple per
 record type, named as the record, a row per record with the fields `run`,
 `lumi`, `event`, `module`, `pass` and the record as `rec`, in store order; and
 the RNTuple `Events`, one row per traced event (the five keys, `n_seeds_in`,
@@ -102,9 +102,9 @@ per track: `idx`, `label`, `state`, `chi2`, `score`, `status`, `n_found`,
 `hit_lyr`, `hit_idx`) and, when the writing job had truth, `TruthHits` (a row
 per layer: the hits with a sim track and that track), `SimTracks` (the sim
 tracks, as `Seeds`) and `TruthSeeds` (a row per input seed: its sim track by
-the writer's association). In cmsRun the module `MkFitTraceTruth` makes the
+the writer's association). In cmsRun the module `MkFitJuiceTruthTP` makes the
 truth as the tracking ntuple and `writeMemoryFile` do (CMSSW's
-`MkFitFWFF/Trace/plugins/MkFitTraceTruth.cc` says how, and where it differs).
+`CmsJuice/MkFit/plugins/MkFitJuiceTruthTP.cc` says how, and where it differs).
 The truth has passes of its own, matched to the records' by the key.
 
 Since 2026-11-26 the truth is a named source. The tables above are the source
@@ -112,7 +112,7 @@ Since 2026-11-26 the truth is a named source. The tables above are the source
 `TruthSeeds_<source>` (the same fields, and the input seeds' hits as `hit_lyr`,
 `hit_idx`), and `SimHitStates_<source>` (per hit the sim hit the source chose:
 `Event::simHitStates_`, and the state at it, `Event::simTrackStates_`). In
-cmsRun the module `MkFitTraceTruthNtuple` writes the source "ntuple": what the
+cmsRun the module `MkFitJuiceTruthNtuple` writes the source "ntuple": what the
 tracking ntuple and `writeMemoryFile` give a sample, made in memory.
 `trace_file_truth_sources()` lists a file's sources; `trace_file_load_extras()`
 reads one by name (default "tp"); `s.TraceReadFile()`,

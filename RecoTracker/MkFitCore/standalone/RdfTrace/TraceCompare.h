@@ -22,7 +22,7 @@
 // matches give back (the state on the module plane minus the residual, in the
 // module frame of the mapped hit).
 //
-// When the file has A's hits (the Hits RNTuple of MkFitTraceInputs), the map is
+// When the file has A's hits (the Hits RNTuple of MkFitJuiceInputs), the map is
 // built from them instead: each A hit goes to the nearest B hit of the same
 // layer and module (detIDinLayer), within 10 um. That map is used for the rest
 // of the comparison, and is compared with the mcHitID map above, hit by hit;

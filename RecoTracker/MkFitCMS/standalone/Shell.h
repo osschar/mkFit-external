@@ -242,10 +242,10 @@ namespace mkfit {
     void TraceDigest(int Nevents = -1, const char *fname = "trace-digest.txt", const char *prefix = nullptr,
                      int n_thr = 1);
 
-    // ---- Trace files, in the layout of CMSSW's MkFitFWFF/Trace (RdfTrace/TraceFile.h).
+    // ---- Trace files, in the layout of CmsJuice's MkFit package (RdfTrace/TraceFile.h).
     //
     // TraceReadFile() loads every traced event of the trace file fname, written
-    // by cmsRun's MkFitTraceWriter or by TraceWriteFile(), into an Event, in file
+    // by cmsRun's MkFitJuiceWriter or by TraceWriteFile(), into an Event, in file
     // order, with evtID 1, 2, ... (the file's keys go to the log). With
     // digest_fname it writes the digest of the loaded records as MKFITTRACE lines,
     // as mkFitTraceDigest prints them from the same file. Then AnRun:

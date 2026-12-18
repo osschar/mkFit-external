@@ -48,7 +48,7 @@ namespace mkfit {
     using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string, int>;
 
     // The key fields every RNTuple of the file starts with: names, types and
-    // descriptions as in CMSSW's TraceRNTupleWriter.
+    // descriptions as in CmsJuice's JuiceWriter.
     struct KeyFields {
       std::shared_ptr<std::uint32_t> run, lumi;
       std::shared_ptr<std::uint64_t> event;
@@ -100,7 +100,7 @@ namespace mkfit {
     };
 
     // Seeds, Tracks, SimTracks: one entry per track. Names, types and descriptions
-    // as in CMSSW's TraceRNTupleWriter.
+    // as in CmsJuice's JuiceWriter.
     struct TrackTuple {
       KeyFields key;
       std::shared_ptr<std::int32_t> idx, label, n_found;
@@ -210,12 +210,12 @@ namespace mkfit {
     };
 
     // The packed charge slot back from Hit::stripChargePerCM(), which is 0 for slot 0 and ((slot - 1) << 3) +
-    // kStripMinChargePerCM otherwise (Hit has no accessor for the slot), as CMSSW's MkFitTraceInputs recovers it.
+    // kStripMinChargePerCM otherwise (Hit has no accessor for the slot), as CMSSW's MkFitJuiceInputs recovers it.
     std::uint8_t charge_slot_of_pcm(unsigned int cpcm) {
       return cpcm == 0 ? 0 : ((cpcm - Hit::stripMinChargePerCM()) >> 3) + 1;
     }
 
-    // Hits, Inputs and Geometry. Names, types and descriptions as in CMSSW's TraceRNTupleWriter.
+    // Hits, Inputs and Geometry. Names, types and descriptions as in CmsJuice's JuiceWriter.
     struct HitsTuple {
       KeyFields key;
       std::shared_ptr<std::int32_t> layer, n_hits;
@@ -347,7 +347,7 @@ namespace mkfit {
       }
     };
 
-    // As CMSSW's TraceRNTupleWriter's HitOriginTuple: the same fields and descriptions.
+    // As CmsJuice's JuiceWriter's HitOriginTuple: the same fields and descriptions.
     struct HitOriginTuple {
       KeyFields key;
       std::shared_ptr<std::int32_t> layer, n_hits;

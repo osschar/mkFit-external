@@ -1028,7 +1028,7 @@ namespace mkfit {
   }
 
   //===========================================================================
-  // Trace files (RdfTrace/TraceFile.h): the layout of CMSSW's MkFitFWFF/Trace.
+  // Trace files (RdfTrace/TraceFile.h): the layout of CmsJuice's MkFit package.
   //===========================================================================
 
   namespace {
