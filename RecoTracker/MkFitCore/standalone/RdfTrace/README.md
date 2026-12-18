@@ -27,8 +27,9 @@ V1 and V2 run fine in a trace build, but their trace is empty.
 | `TrackStructures.h` | `CombCandidate::m_trace_meta_id`, which ties a seed's candidates to their meta across stages |
 
 All under `#ifdef MKFIT_TRACE`. Core calls the `trace_*()` methods of
-`TraceStore` (MkFitCore `interface/TraceStore.h`), from which the standalone
-`Event` derives; MkFitCore's `src/TraceConversions.h` fills records from core
+`TraceStore` (CmsJuice `Trace/interface/TraceStore.h`, which MkFitCore reaches
+through its own `interface/TraceStore.h`, together with the trace sink), from
+which the standalone `Event` derives; MkFitCore's `src/TraceConversions.h` fills records from core
 state (`fill_layer()`, `fill_window()`, `fill_bins()`, `make_hitmatch()`). The
 event number, seed labels and sim truth the hooks record come from the store's
 virtual `tr_event_id()`, `tr_seed_label()`, `tr_mc_match()` and
@@ -50,8 +51,11 @@ virtual `tr_event_id()`, `tr_seed_label()`, `tr_mc_match()` and
 | `trBkFitUpdates_` | hit of the backward fit | `state_id_in`, `state_id_out`; a chain, not a tree |
 
 Accessors `tr_candmeta(i)`, `tr_candstate(i)`, ... and the record types are in
-MkFitCore `interface/TraceStore.h`, which `DataFormats/RntStructs.h` includes;
-dictionary in `DataFormats/RootDFs_LinkDef.h`.
+CmsJuice `Trace/interface/TraceStore.h`, which `DataFormats/RntStructs.h`
+includes through MkFitCore's `interface/TraceStore.h`; dictionary in
+`DataFormats/RootDFs_LinkDef.h`. The trace digest (`Shell::TraceDigest()`, the
+trace-file loader) is CmsJuice `Trace/interface/TraceDigest.h`, the one cmsRun's
+writer and `mkFitTraceDigest` use too.
 
 ## Reading it
 
