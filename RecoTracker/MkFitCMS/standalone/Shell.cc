@@ -418,12 +418,6 @@ namespace mkfit {
           rec.pcaStates[track_seed[i]] = out_tracks[i].state();
       }
 
-      // Publish the tracks as exported, before the duplicate cleaner, with the link to each one's seed: quality-val
-      // and the trace use them (TrCandMeta::cand indexes this vector). ctx.tracks goes on to the cleaner.
-      ctx.ev->candidateTracks_ = out_tracks;
-      ctx.ev->resetCandSeedLinks();
-      ctx.ev->recordCandSeedLinks(rec.seeds, builder.ref_eocc());
-
       // Runs the duplicate cleaner as its marker followed by remove_duplicates(), so that the record keeps the marks.
       if (do_remove_duplicates && itconf.m_duplicate_cleaner) {
         if (!itconf.m_duplicate_marker)
@@ -444,9 +438,6 @@ namespace mkfit {
 
       rec.finalTracks = out_tracks;
       rec.finalSeedIdx = std::move(track_seed);
-
-      // The final tracks, for the probes and the trace analyses.
-      ctx.ev->fitTracks_ = out_tracks;
 
       printf("Shell::ProcessEvent post remove-duplicates: %d comb-cands\n", (int) out_tracks.size());
 
@@ -737,7 +728,7 @@ namespace mkfit {
     }
 
     printf("mkFit found %d, matching_label=%d, less_hits=%d, more_hits=%d  [algo=%d (%s)]\n",
-           (int) ev.fitTracks_.size(), mkf_cnt, less_hits, more_hits,
+           (int) m_ctx.tracks.size(), mkf_cnt, less_hits, more_hits,
            itconf.m_track_algorithm, TrackBase::algoint_to_cstr(itconf.m_track_algorithm));
 
     if (tot_cnt > 0) {

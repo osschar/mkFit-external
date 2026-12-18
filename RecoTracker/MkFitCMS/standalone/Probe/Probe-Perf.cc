@@ -100,7 +100,7 @@ namespace mkfit {
 
   void probe_track_eff_event(const Event *ev) {
     if (ev == nullptr) return;
-    for (const Track &c : ev->fitTracks_) {
+    for (const Track &c : ev->allFinalTracks()) {
       ++g_te_ntrk;
       auto si = ev->simInfoForTrack(c);
       if (!si.is_set()) { ++g_te_nolbl; continue; }
@@ -202,7 +202,7 @@ namespace mkfit {
   //    bought by taking more hits. `nH >= 80 %` is NOT used anywhere: it tests raw
   //    reco HITS against sim LAYERS and therefore rewards the thing under test.
   //  - The denominator is SIM tracks, not reco tracks, and it is restricted to sim
-  //    tracks that a seed actually points at (`Event::simInfoForCurrentSeed`). That
+  //    tracks that a seed actually points at (the truth of the iteration records' seeds). That
   //    removes the seeding efficiency, which is common to both configurations and
   //    would otherwise dilute the regional shape without changing the difference.
   //  - Duplicates and fakes come off the same pass, so the three move together and
@@ -443,8 +443,8 @@ namespace mkfit {
   void probe_eff_ref(const char *cfg) { g_ve_ref = cfg; }
   void probe_eff_ref2(const char *cfg) { g_ve_ref2 = cfg; }
 
-  // tracks is the collection under test. It is fitTracks_ for a v2p2
-  // configuration and cmsswTracks_ for the production reference; everything else
+  // tracks is the collection under test. It is the iteration records' final tracks
+  // for a v2p2 configuration and cmsswTracks_ for the production reference; everything else
   // -- selection, association rule, seed-hit exclusion -- is identical, which is
   // the only way the two can be put on one axis.
   static void ve_accumulate(const Event *ev, const TrackVec &tracks, VeCfg &C) {
@@ -453,24 +453,25 @@ namespace mkfit {
 
     // ---- seeds: which sim tracks did the search actually get a chance at, and
     // where is each seed, so its hits can be excluded from the association count.
-    std::map<int, int> seed_by_label;      // seed label -> index in currentSeedTracks()
+    std::map<int, int> seed_by_label;      // seed label -> index in the event's seeds
     std::set<int> seeded_sim;
     std::map<int, int> n_seed_for_sim;     // sim label -> how many seeds point at it
     // The same vote over the file's RAW seed collection, before seed cleaning.
-    // currentSeedTracks() is what the cleaner left -- 7498 of 36042 on this
-    // sample -- so without this the quoted seeding efficiency cannot tell a seed
-    // that was never made from one that was made and then thrown away.
+    // The iteration records' seeds are what the cleaner left -- 7498 of 36042 on
+    // this sample -- so without this the quoted seeding efficiency cannot tell a
+    // seed that was never made from one that was made and then thrown away.
     std::set<int> preclean_sim;
     for (const Track &sd : ev->seedTracks_) {
       const int sl = ev->simInfoForTrack(sd).label;
       if (sl >= 0 && sl < (int) ev->simTracks_.size()) preclean_sim.insert(sl);
     }
-    const TrackVec *seeds = nullptr;
-    try { seeds = &ev->currentSeedTracks(); } catch (...) { seeds = nullptr; }
+    // The seeds of all iteration records, as given to mkFit.
+    const TrackVec all_seeds = ev->allSeeds();
+    const TrackVec *seeds = all_seeds.empty() ? nullptr : &all_seeds;
     if (seeds) {
       for (int i = 0; i < (int) seeds->size(); ++i) {
         seed_by_label.emplace((*seeds)[i].label(), i);
-        const auto sifh = ev->simInfoForCurrentSeed(i);
+        const auto sifh = ev->simInfoForTrack((*seeds)[i]);
         const int sl = sifh.label;
         if (sl >= 0) ++C.n_vote_ok;
         else if (sifh.n_match > 0) ++C.n_vote_tie;      // a tie -- Event::simInfoForTrack returns -1
@@ -617,7 +618,7 @@ namespace mkfit {
 
   void probe_eff_event(const Event *ev, const char *cfg) {
     if (ev == nullptr) return;
-    ve_accumulate(ev, ev->fitTracks_, ve_cfg(cfg));
+    ve_accumulate(ev, ev->allFinalTracks(), ve_cfg(cfg));
   }
 
   // The production reference: whatever tracking the job that wrote the ntuple
@@ -1206,7 +1207,8 @@ namespace mkfit {
     int ci = std::find(g_td_cfg.begin(), g_td_cfg.end(), std::string(cfg)) - g_td_cfg.begin();
     if (ci == (int) g_td_cfg.size()) g_td_cfg.push_back(cfg);
     std::map<int, std::pair<int, const Track *>> best;
-    for (const Track &c : ev->fitTracks_) {
+    const TrackVec final_tracks = ev->allFinalTracks();
+    for (const Track &c : final_tracks) {
       TrackExtra extra(c.label());
       extra.setMCTrackIDInfo(c, ev->layerHits_, ev->simHitsInfo_, ev->simTracks_, false, false);
       const int mc = extra.mcTrackID();

@@ -110,9 +110,10 @@ Seed index      : CombCandidate::seed_origin_index(), the position of the seed i
                   MkBuilder::find_tracks_load_seeds(), after seed cleaning and MkBuilder::seed_post_cleaning().
                   The standalone drivers register the same vector with Event::setCurrentSeedTracks(), so
                   Event::currentSeed(i) and Event::simInfoForCurrentSeed(i) take this index, as do
-                  MkFinder::m_SeedOriginIdx and TrCandMeta::seed. Event::build_trace_maps_etc() copies the
-                  vector to Event::trSeeds_. Event::currentSeedTracks_ points at a driver's vector and is not
-                  valid once the driver has moved on to another event.
+                  MkFinder::m_SeedOriginIdx and TrCandMeta::seed. The shell's seeds are those of its iteration
+                  record (Event::iterations_); Event::build_trace_maps_etc() concatenates the records' seeds
+                  into Event::trSeeds_. In a buildtestMPlex driver Event::currentSeedTracks_ points at the
+                  driver's vector and is not valid once the driver has moved on to another event.
 Comb-candidate  : the position in EventOfCombCandidates. MkBuilder::import_seeds() groups the seeds by
 index             region, and orders them by eta and phi when they come in unsorted; m_seedEtaSeparators[r]
                   is the end of region r. MkBuilder::filter_comb_cands() removes comb candidates and keeps the
@@ -123,9 +124,10 @@ Candidate index : the position of a TrackCand within its CombCandidate (MkFinder
                   IdxChi2List::trkIdx).
 Output index    : MkBuilder::export_best_comb_cands() appends the best candidate of each non-empty comb
                   candidate, in comb-candidate order. A duplicate cleaner then erases tracks.
-                  TrCandMeta::cand is the position at export.
+                  TrCandMeta::cand is the position at export. The shell's iteration record keeps each final
+                  track's seed index (IterationRecord::finalSeedIdx).
 
 To find the seed of an output track: in CMSSW, and after relabelSeedTracksSequentially(), use the label;
-during the event, use seed_origin_index() of its comb candidate; after a traced event, use
-trSeeds_[TrCandMeta::seed]; otherwise match by shared hits (ve_seed_of_track() in Probe-Perf.cc). The
-position of a track in candidateTracks_ or fitTracks_ is not the position of its seed in any seed vector.
+during the event, use seed_origin_index() of its comb candidate; in the shell, use the iteration record's
+seeds[finalSeedIdx[i]]; otherwise match by shared hits (ve_seed_of_track() in Probe-Perf.cc). The position
+of a track in a driver's candidateTracks_ or fitTracks_ is not the position of its seed in any seed vector.

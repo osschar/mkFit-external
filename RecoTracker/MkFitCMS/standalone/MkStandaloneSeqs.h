@@ -27,7 +27,7 @@ namespace mkfit {
 
       void quality_val(Event *event);
       void quality_reset();
-      void quality_process(Event *event, Track &tkcand, const int itrack, std::map<int, int> &cmsswLabelToPos);
+      void quality_process(Event *event, Track &tkcand, const Track &seed, std::map<int, int> &cmsswLabelToPos);
       void quality_print();
 
       static Quality s_quality_sum;

@@ -151,7 +151,7 @@ struct TrCandMeta {
   // Event::relabelSeedTracksSequentially().
   int global_seed = -1;
   int sim = -1;         // index of sim track in event simTracks_
-  int cand = -1;        // candidateTracks_ index (valid for final stage)
+  int cand = -1;        // index in its iteration's export before the duplicate cleaner, which the shell does not keep
   int stage_ids[3] {-1, -1, -1}; // indices of stages
   // The forward search's final candidate: its worst end-of-layer selection rank
   // along its ancestry, that layer, and the first layer where the rank exceeded

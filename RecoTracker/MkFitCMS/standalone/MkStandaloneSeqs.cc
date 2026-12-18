@@ -105,8 +105,16 @@ namespace mkfit {
         }
       }
 
-      for (size_t itrack = 0; itrack < event->candidateTracks_.size(); itrack++) {
-        quality_process(event, event->candidateTracks_[itrack], itrack, cmsswLabelToPos);
+      // The shell's iteration records: each final track with its seed. Without records (the buildtestMPlex drivers),
+      // the tracks before the duplicate cleaner with their seed links.
+      if (!event->iterations_.empty()) {
+        for (auto &r : event->iterations_)
+          for (size_t itrack = 0; itrack < r.finalTracks.size(); itrack++)
+            quality_process(event, r.finalTracks[itrack], r.seeds[r.finalSeedIdx[itrack]], cmsswLabelToPos);
+      } else {
+        for (size_t itrack = 0; itrack < event->candidateTracks_.size(); itrack++)
+          quality_process(
+              event, event->candidateTracks_[itrack], event->importedSeedOfCand(itrack), cmsswLabelToPos);
       }
 
       quality_print();
@@ -115,7 +123,10 @@ namespace mkfit {
 
     void Quality::quality_reset() { m_cnt = m_cnt1 = m_cnt2 = m_cnt_8 = m_cnt1_8 = m_cnt2_8 = m_cnt_nomc = 0; }
 
-    void Quality::quality_process(Event *event, Track &tkcand, const int itrack, std::map<int, int> &cmsswLabelToPos) {
+    void Quality::quality_process(Event *event,
+                                  Track &tkcand,
+                                  const Track &seed,
+                                  std::map<int, int> &cmsswLabelToPos) {
       // KPM: Do not use this method for validating CMSSW tracks if we ever build a DumbCMSSW function for them to print out...
       // as we would need to access seeds through map of seed ids...
 
@@ -125,8 +136,7 @@ namespace mkfit {
 
       // track_print(event, tkcand, "quality_process -> track_print:");
 
-      // The seed the track was built from, as mkFit imported it (after cleaning and merging).
-      const Track &seed = event->importedSeedOfCand(itrack);
+      // seed: the seed the track was built from, as mkFit imported it (after cleaning and merging).
       extra.findMatchingSeedHits(tkcand, seed, event->layerHits_);
 
       // set mcTrackID through 50% hit matching after seed

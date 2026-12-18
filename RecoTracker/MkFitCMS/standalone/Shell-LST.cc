@@ -261,9 +261,8 @@ namespace mkfit {
     }
 
 #ifdef MKFIT_TRACE
-    // The trace maps, with the trace's own copy of the seeds and their truth, while
-    // the current seeds (the iteration record's) are those of this event's search and
-    // candidateTracks_ holds its tracks. Without a search there are no seeds.
+    // The trace maps: the seeds of the iteration records and their truth, and the
+    // truth of their tracks. Without a search there are no seeds.
     if (ctx.ev->currentSeedTracks_)
       ctx.ev->build_trace_maps_etc();
 #endif
@@ -447,19 +446,13 @@ namespace mkfit {
 
       builder.export_best_comb_cands(out_tracks, false /*true*/); // do not remove missing hits
 
-      ctx.ev->candidateTracks_ = ctx.tracks; // For quality-val and tracing
-      ctx.ev->resetCandSeedLinks();
-      ctx.ev->recordCandSeedLinks(rec.seeds, builder.ref_eocc());
-
-      // Final fit
+      // Final fit. It keeps the tracks and their order: each one's seed is that of its exported track.
       builder.import_tracks(out_tracks);
       builder.fittracks();
-      builder.export_tracks(ctx.ev->fitTracks_);
-
-      // The final fit keeps the tracks and their order: each one's seed is that of its exported track.
-      rec.finalTracks = ctx.ev->fitTracks_;
-      for (const auto &l : ctx.ev->candSeedLinks_)
-        rec.finalSeedIdx.push_back(l.seed_idx);
+      builder.export_tracks(rec.finalTracks);
+      for (int i = 0; i < builder.ref_eocc().size(); ++i)
+        if (!builder.ref_eocc()[i].empty())
+          rec.finalSeedIdx.push_back(builder.ref_eocc()[i].seed_origin_index());
 
     #ifndef MKFIT_TRACE
       ctx.ev->resetCurrentSeedTracks();
@@ -798,8 +791,8 @@ namespace mkfit {
     // these labels, so it matters for any pull or efficiency study.
     ctx.ev->filterOutMislabeledHitsInSimTracks();
 
-    // ProcessEvent() publishes the tracks as exported, before the duplicate cleaner, into candidateTracks_ with their
-    // seed links, for quality_val() and the tracing; ctx.tracks holds the tracks after the cleaner.
+    // ProcessEvent() records the iteration in the event (Event::iterations_), for quality_val(), the probes and the
+    // tracing; ctx.tracks holds the tracks after the cleaner.
     ProcessEvent(ctx, SS_UseAll);
 
     {
@@ -813,9 +806,8 @@ namespace mkfit {
     }
 
 #ifdef MKFIT_TRACE
-    // The trace maps, with the trace's own copy of the seeds and their truth, while
-    // the current seeds (the iteration record's) are those of this event's search and
-    // candidateTracks_ holds its tracks. Without a search there are no seeds.
+    // The trace maps: the seeds of the iteration records and their truth, and the
+    // truth of their tracks. Without a search there are no seeds.
     if (ctx.ev->currentSeedTracks_)
       ctx.ev->build_trace_maps_etc();
 #endif

@@ -5,7 +5,8 @@
 //
 // One RDF entry is one mkfit::Event, so every per-object quantity reaches the
 // dataframe as an RVec built from one of the Event's vectors -- trSeeds_,
-// trCandMetas_, simTracks_, any of them. These are the helpers and the macros
+// trCandMetas_, simTracks_, any of them; the _SELF macros take a vector of
+// plain values, such as the index vector trSeedIdxByMeta_. These are the helpers and the macros
 // that do it. They lived in AnRun.cc until a second translation unit needed
 // them; nothing about them is specific to one analysis.
 
@@ -153,6 +154,21 @@ namespace { // map, gather, compress
 #define EV_COMPRESS(EV_MEMBER, VEC_MEMBER, MASK_COLUMN) \
   [](const mkfit::Event* ev, const ROOT::RVec<int> mask) { \
     return compress_with_member(ev->EV_MEMBER, [](auto& s){ return s.VEC_MEMBER; }, mask); \
+  }, { "event", MASK_COLUMN }
+
+#define EV_MAP_SELF(EV_MEMBER) \
+  [](const mkfit::Event* ev) { \
+    return map_with_member(ev->EV_MEMBER, [](auto& s){ return s; }); \
+  }, { "event" }
+
+#define EV_GATHER_SELF(EV_MEMBER, IDX_COLUMN) \
+  [](const mkfit::Event* ev, const ROOT::RVec<int> idx_vec) { \
+    return gather_with_member(ev->EV_MEMBER, [](auto& s){ return s; }, idx_vec); \
+  }, { "event", IDX_COLUMN }
+
+#define EV_COMPRESS_SELF(EV_MEMBER, MASK_COLUMN) \
+  [](const mkfit::Event* ev, const ROOT::RVec<int> mask) { \
+    return compress_with_member(ev->EV_MEMBER, [](auto& s){ return s; }, mask); \
   }, { "event", MASK_COLUMN }
 
 #define EV_COMPRESS_FUNC(EV_MEMBER, FUNC, MASK_COLUMN) \

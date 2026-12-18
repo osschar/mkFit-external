@@ -247,6 +247,7 @@ void AnRun::SetupRdfEvent(std::vector<const mkfit::Event*>& ev_vec) {
   m_rdf_event = mkfit::RdfSources::MakeEventDF(m_ev_vec)
   .Define("evtID", [](const mkfit::Event* ev) { return ev->evtID(); }, {"event"})
   .Define("meta_id", EV_MAP(trCandMetas_, id))
+  .Define("meta_iter", EV_MAP(trCandMetas_, iteration))
   ;
 }
 
@@ -261,7 +262,7 @@ const mkfit::Event* AnRun::get_event_ptr(int event_id) const {
 void AnRun::RunBasicSeedCandCheck() {
 
   auto r = (*m_rdf_event)
-  // seeds, directly from trSeeds_ -- to compare to stuff from trCandMetas_
+  // the seeds of all records, directly from trSeeds_ -- to compare to stuff from trCandMetas_
   .Define("seed_pt",  EV_MAP(trSeeds_, pT()))
   .Define("seed_eta", EV_MAP(trSeeds_, momEta()))
   .Define("seed_n_hits", EV_MAP(trSeeds_, nFoundHits()))
@@ -290,7 +291,7 @@ void AnRun::RunBasicSeedCandCheck() {
 void AnRun::RunMetaVsSeedDuplicateCheck() {
 
   auto r = (*m_rdf_event)
-  .Define("meta_seed", EV_MAP(trCandMetas_, seed))
+  .Define("meta_seed", EV_MAP_SELF(trSeedIdxByMeta_))
   .Define("n_metas", "(int) meta_id.size()")
   .Define("n_seeds", [](const mkfit::Event* ev) { return (int) ev->trSeeds_.size(); }, {"event"})
   .Define("n_unique_seeds",
@@ -371,7 +372,7 @@ void AnRun::Run_T5_vs_pT5_AsSeeds_DuplicateCount() {
   .Define("full_seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "meta_id"))
   .Define("meta_mask", "full_seed_gf > 0.9")
   .Define("selected_metas", EV_COMPRESS(trCandMetas_, id, "meta_mask"))
-  .Define("selected_seeds", EV_COMPRESS(trCandMetas_, seed, "meta_mask"))
+  .Define("selected_seeds", EV_COMPRESS_SELF(trSeedIdxByMeta_, "meta_mask"))
   .Define("selected_sims", EV_COMPRESS(trCandMetas_, sim, "meta_mask"))
 
   .Define("seed_pt", EV_GATHER(trSeeds_, pT(), "selected_seeds"))
@@ -475,7 +476,7 @@ void AnRun::Run_T5s_into_Pix() {
   // .Define("pre_meta_mask", "full_seed_gf >= 0.5f && full_seed_gf < 1.0f")
   .Define("pre_meta_mask", "full_seed_gf >= 0.5f")
   .Define("pre_selected_metas", EV_COMPRESS(trCandMetas_, id, "pre_meta_mask"))
-  .Define("pre_selected_seeds", EV_COMPRESS(trCandMetas_, seed, "pre_meta_mask"))
+  .Define("pre_selected_seeds", EV_COMPRESS_SELF(trSeedIdxByMeta_, "pre_meta_mask"))
   .Define("pre_selected_sims", EV_COMPRESS(trCandMetas_, sim, "pre_meta_mask"))
 
   .Define("pre_sim_n_pix_hits", EV_GATHER_FUNC(simTracks_, countInnerPixelHits, "pre_selected_sims"))
@@ -709,8 +710,8 @@ void AnRun::Run_Stage2_RootState_QualityCheck() {
       return final_ids;
     }, {"event", "stage2_idx"})
   // trSIFHforSeedByMeta_ is meta-indexed, so it gathers by "meta_id".
-  // trSeeds_ is seed-indexed, so it must gather by the seed index taken off the meta.seed
-  .Define("seed_id", EV_GATHER(trCandMetas_, seed, "meta_id"))
+  // trSeeds_ is seed-indexed, so it gathers by the meta's index into it, trSeedIdxByMeta_
+  .Define("seed_id", EV_GATHER_SELF(trSeedIdxByMeta_, "meta_id"))
   .Define("seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "meta_id"))
   .Define("seed_eta", EV_GATHER(trSeeds_, momEta(), "seed_id"))
   .Define("seed_pt", EV_GATHER(trSeeds_, pT(), "seed_id"))
@@ -881,7 +882,7 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
   .Define("valid_s2", "stage2_root_all >= 0")
   .Define("s2_meta_id", "meta_id[valid_s2]")
   .Define("stage2_root_state_id", "stage2_root_all[valid_s2]")
-  .Define("seed_id", EV_GATHER(trCandMetas_, seed, "s2_meta_id"))
+  .Define("seed_id", EV_GATHER_SELF(trSeedIdxByMeta_, "s2_meta_id"))
   .Define("sim_id", EV_GATHER(trCandMetas_, sim, "s2_meta_id"))
    .Define("seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "s2_meta_id"))
    .Define("seed_eta", EV_GATHER(trSeeds_, momEta(), "seed_id"))

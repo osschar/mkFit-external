@@ -36,7 +36,7 @@ All under `#ifdef MKFIT_TRACE`. Core calls the `trace_*()` methods of `Event`
 
 | member | one per | links |
 |---|---|---|
-| `trCandMetas_` | seed's candidate family | `seed` (into `trSeeds_`), `global_seed` (the seed's label, see Traps), `cand` (into `candidateTracks_`, final only), `stage_ids[3]` |
+| `trCandMetas_` | seed's candidate family | `iteration` (the record, `Event::iterations_`), `seed` (into the record's seeds; `trSeedIdxByMeta_` gives its index in `trSeeds_`), `global_seed` (the seed's label, see Traps), `stage_ids[3]` |
 | `trCandStages_` | stage of a family | `stage` 0 forward search, 1 backward fit, 2 backward search; `root_state_id`, `final_state_id`, `parent_stage_id` |
 | `trCandStates_` | candidate state at a layer | `parent_id` (the tree), `meta_id`, `stage_id`, `layer` |
 | `trLayerSearches_` | search of one layer from one state | `state_id`; windows, bin ranges, mini-propagator ends |
@@ -82,12 +82,13 @@ Example:
 - `TrHitMatch::layer` is the layer searched; the `TrCandState` it points to sits
   on the previous layer.
 - `trCandStates_` holds all stages: filter on the stage.
-- Iterations are not separated: `TrCandStage::iteration_idx` is never set, and
-  everything goes into the same per-event vectors.
-- Seeds: `TrCandMeta::seed` indexes `trSeeds_`, the trace's own copy of the
-  iteration's seeds, made by `Event::build_trace_maps_etc()`, because the
-  driver's per-iteration seed vector may be temporary. With several iterations
-  it holds the last one. Seed truth per meta is in `trSIFHforSeedByMeta_`.
+- Iterations share the per-event vectors; `TrCandMeta::iteration` and
+  `TrCandStage::iteration_idx` name the record (`meta_iter` in the dataframe).
+- Seeds: `TrCandMeta::seed` indexes its record's seeds.
+  `Event::build_trace_maps_etc()` concatenates the records' seeds into
+  `trSeeds_` and gives each meta's index into it in `trSeedIdxByMeta_`; gather
+  seed columns by that index. Seed truth per meta is in `trSIFHforSeedByMeta_`,
+  the truth of the meta's track in `trSIFHforCandByMeta_`.
   `TrCandMeta::global_seed` holds the seed's label, not an index: it equals the
   index in `seedTracks_` only after `relabelSeedTracksSequentially()`, and the
   per-iteration copy keeps no other link to `seedTracks_`.

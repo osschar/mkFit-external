@@ -103,6 +103,18 @@ namespace mkfit {
 
     TrackVec finalTracks;           // the output, after the duplicate cleaner
     std::vector<int> finalSeedIdx;  // each final track's seed, parallel to finalTracks
+
+    // The stage vector of the last stage that ran (bkTracks, bkFitTracks or fwdTracks); empty if none did.
+    const TrackVec &lastStageTracks() const {
+      return !bkTracks.empty() ? bkTracks : !bkFitTracks.empty() ? bkFitTracks : fwdTracks;
+    }
+    // For each seed, the index of its final track, -1 if it has none.
+    std::vector<int> finalIdxBySeed() const {
+      std::vector<int> idx(seeds.size(), -1);
+      for (int i = 0; i < (int)finalSeedIdx.size(); ++i)
+        idx[finalSeedIdx[i]] = i;
+      return idx;
+    }
   };
 
   struct DataFile;
@@ -195,8 +207,9 @@ namespace mkfit {
     std::vector<std::vector<uint64_t>> layerHitMasks_;  //aligned with layerHits_
     MCHitInfoVec simHitsInfo_;
 
-    // candidateTracks_: the tracks as exported, before the duplicate cleaner. fitTracks_: the final tracks, after the
-    // backward fit and the duplicate cleaner where they run; the drivers fill it only with --backward-fit.
+    // Filled by the buildtestMPlex drivers; the shell keeps its tracks in iterations_. candidateTracks_: the tracks as
+    // exported, before the duplicate cleaner. fitTracks_: the final tracks, after the backward fit and the duplicate
+    // cleaner where they run; the drivers fill it only with --backward-fit.
     TrackVec simTracks_, seedTracks_, candidateTracks_, fitTracks_;
     TrackVec cmsswTracks_;
 
@@ -206,10 +219,13 @@ namespace mkfit {
     std::vector<IterationRecord> iterations_;
     IterationRecord &begin_iteration(int iteration_index, int track_algorithm, const TrackVec &seeds);
     int currentIteration() const { return currentIteration_; }
+    // All records' seeds and final tracks, each concatenated in record order.
+    TrackVec allSeeds() const;
+    TrackVec allFinalTracks() const;
 
     // Where each candidate track's seed is: the seeds each iteration gave to mkFit (after cleaning and merging, as
     // imported), and for each track in candidateTracks_ its iteration and seed_origin_index() there. Filled at each
-    // export, before the duplicate cleaner, by the drivers and the shell; quality-val reads it.
+    // export, before the duplicate cleaner, by the drivers; quality-val reads it when there are no iteration records.
     struct CandSeedLink {
       int iteration;  // index into importedSeeds_
       int seed_idx;   // seed_origin_index() in that iteration's imported seeds
@@ -246,10 +262,8 @@ namespace mkfit {
     // The v2p2 search's work in this event (V2P2_COUNT() in MkFinderV2p2.cc).
     mutable TrCompPerf trCompPerf_;
 
-    // Copied from the current seeds in build_trace_maps_etc(), because a driver's
-    // per-iteration seed vector may be temporary. It holds the last traced iteration
-    // only, and the per-iteration copy keeps no link to a seed's index in seedTracks_.
-    // The shell keeps every iteration's seeds in iterations_.
+    // The seeds of all iteration records, concatenated in record order by build_trace_maps_etc(), for the RDF
+    // columns; trSeedIdxByMeta_ gives each meta's seed in it. No link to a seed's index in seedTracks_.
     mutable TrackVec trSeeds_;
 
     mutable SeedVecInsp seedVecInsp_; // describe mixture of input seeds for HLT setup
@@ -345,8 +359,13 @@ namespace mkfit {
     std::unordered_map<int, std::vector<int>> trKalmanUpdatesByState_;
     std::unordered_map<int, std::vector<int>> trBkFitUpdatesByState_;
 
+    // By meta: the truth of its seed and of its track, and the index of its seed in trSeeds_ (-1 without a record).
+    // The track is the seed's final track, else, if the post-fit filter kept the seed, its last stage slot.
     std::vector<SimInfoFromHits> trSIFHforSeedByMeta_;
     std::vector<SimInfoFromHits> trSIFHforCandByMeta_;
+    std::vector<int> trSeedIdxByMeta_;
+    // By record and seed: the seed's meta, -1 if none.
+    std::vector<std::vector<int>> trMetaBySeed_;
   #endif
 
     static std::mutex printmutex;

@@ -58,11 +58,9 @@ namespace mkfit {
   }
 
   namespace {
-    // Seed truth of a trace meta, from the copy Event::build_trace_maps_etc()
-    // keeps: trSIFHforSeedByMeta_[meta] is the truth of seed TrCandMeta::seed of
-    // Event::trSeeds_. Not from Event::currentSeedTracks(), the driver's
-    // per-iteration seed vector, which may be a temporary that is gone or reset
-    // by the time a probe runs.
+    // Seed truth of a trace meta, from the maps Event::build_trace_maps_etc()
+    // builds from the iteration records: trSIFHforSeedByMeta_[meta] is the truth
+    // of the meta's seed, Event::trSeeds_[trSeedIdxByMeta_[meta]].
     //
     // Event::reset() clears trSeeds_ and the truth maps, build_trace_maps_etc()
     // fills them, so an empty trSeeds_ under non-empty metas means that the maps
@@ -834,15 +832,14 @@ namespace mkfit {
     const int R = Config::V2p2::Diag::rank_over;
     C->per_ev.emplace_back();
     auto &fin = C->per_ev.back();
-    std::vector<int> meta_of(ev->candidateTracks_.size(), -1);
-    for (int m = 0; m < (int) ev->trCandMetas_.size(); ++m) {
-      const int ci = ev->trCandMetas_[m].cand;
-      if (ci >= 0 && ci < (int) meta_of.size()) meta_of[ci] = m;
-    }
-    for (int ci = 0; ci < (int) ev->candidateTracks_.size(); ++ci) {
-      if (meta_of[ci] < 0) { ++C->n_nometa; continue; }
-      const TrCandMeta &cm = ev->trCandMetas_[meta_of[ci]];
-      const Track &c = ev->candidateTracks_[ci];
+    // The final tracks of the iteration records, each with the meta of its seed (Event::trMetaBySeed_).
+    for (int it = 0; it < (int) ev->iterations_.size(); ++it)
+    for (int fi = 0; fi < (int) ev->iterations_[it].finalTracks.size(); ++fi) {
+      const int seed = ev->iterations_[it].finalSeedIdx[fi];
+      const int m = it < (int) ev->trMetaBySeed_.size() ? ev->trMetaBySeed_[it][seed] : -1;
+      if (m < 0) { ++C->n_nometa; continue; }
+      const TrCandMeta &cm = ev->trCandMetas_[m];
+      const Track &c = ev->iterations_[it].finalTracks[fi];
       TrackExtra extra(c.label());
       extra.setMCTrackIDInfo(c, ev->layerHits_, ev->simHitsInfo_, ev->simTracks_, false, false);
       const int mc = extra.mcTrackID();
@@ -856,7 +853,7 @@ namespace mkfit {
       const int reg = ae < 0.9f ? 0 : ae < 1.7f ? 1 : 2;
       ++C->reg[cls][reg][0];
       if (rb > 0) ++C->reg[cls][reg][1];
-      fin[cm.seed] = {cls, hits_hash(c), cm.fwd_rank_max, cm.fwd_hits_hash};
+      fin[ev->trSeedIdxByMeta_[m]] = {cls, hits_hash(c), cm.fwd_rank_max, cm.fwd_hits_hash};
     }
   }
 

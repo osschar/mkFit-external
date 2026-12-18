@@ -91,6 +91,8 @@ namespace mkfit {
     trSeeds_.clear();
     trSIFHforSeedByMeta_.clear();
     trSIFHforCandByMeta_.clear();
+    trSeedIdxByMeta_.clear();
+    trMetaBySeed_.clear();
   #endif
   }
 
@@ -944,6 +946,20 @@ namespace mkfit {
     return rec;
   }
 
+  TrackVec Event::allSeeds() const {
+    TrackVec all;
+    for (const auto &r : iterations_)
+      all.insert(all.end(), r.seeds.begin(), r.seeds.end());
+    return all;
+  }
+
+  TrackVec Event::allFinalTracks() const {
+    TrackVec all;
+    for (const auto &r : iterations_)
+      all.insert(all.end(), r.finalTracks.begin(), r.finalTracks.end());
+    return all;
+  }
+
   void Event::resetCandSeedLinks() {
     importedSeeds_.clear();
     candSeedLinks_.clear();
@@ -1126,25 +1142,41 @@ namespace mkfit {
       trBkFitUpdatesByState_[b.state_id_in].push_back(b.id);
     }
 
-    int msize = trCandMetas_.size();
-    trSIFHforSeedByMeta_.clear();
-    trSIFHforSeedByMeta_.resize(msize);
-    trSIFHforCandByMeta_.clear();
-    trSIFHforCandByMeta_.resize(msize);
-
-    for (int i = 0; i < (int)trCandMetas_.size(); ++i) {
-      auto& c = trCandMetas_[i];
-      trSIFHforSeedByMeta_[i] = simInfoForCurrentSeed(c.seed);
-      // c.cand stays -1 for a meta whose candidate never got exported -- it was
-      // filtered out, or the driver did not publish its tracks into
-      // candidateTracks_ at all. candidateTracks_[] is unchecked, so guard it.
-      if (c.cand >= 0 && c.cand < (int)candidateTracks_.size())
-        trSIFHforCandByMeta_[i] = simInfoForTrack(candidateTracks_[c.cand]);
-      c.sim = trSIFHforSeedByMeta_[i].label;
+    // The seeds of all records, concatenated, and each record's offset into them.
+    trSeeds_.clear();
+    trMetaBySeed_.clear();
+    std::vector<int> seed_offset;
+    std::vector<std::vector<int>> final_idx;
+    for (const auto &r : iterations_) {
+      seed_offset.push_back(trSeeds_.size());
+      trSeeds_.insert(trSeeds_.end(), r.seeds.begin(), r.seeds.end());
+      trMetaBySeed_.emplace_back(r.seeds.size(), -1);
+      final_idx.push_back(r.finalIdxBySeed());
     }
 
-    // copy currentSeeds out, they might be temporary or modified
-    trSeeds_ = *currentSeedTracks_;
+    const int msize = trCandMetas_.size();
+    trSIFHforSeedByMeta_.assign(msize, {});
+    trSIFHforCandByMeta_.assign(msize, {});
+    trSeedIdxByMeta_.assign(msize, -1);
+
+    for (int i = 0; i < msize; ++i) {
+      auto &c = trCandMetas_[i];
+      if (c.iteration < 0 || c.iteration >= (int)iterations_.size())
+        continue;  // a driver's trace, without records
+      const IterationRecord &r = iterations_[c.iteration];
+      trSeedIdxByMeta_[i] = seed_offset[c.iteration] + c.seed;
+      trMetaBySeed_[c.iteration][c.seed] = i;
+      trSIFHforSeedByMeta_[i] = simInfoForTrack(r.seeds[c.seed]);
+      // The truth counts only found hits, so the last stage slot of a seed the duplicate cleaner removed has the truth
+      // of its exported track, unless the post-fit filter promoted another candidate or the gate restored the one from
+      // before the backward search.
+      const int fi = final_idx[c.iteration][c.seed];
+      if (fi >= 0)
+        trSIFHforCandByMeta_[i] = simInfoForTrack(r.finalTracks[fi]);
+      else if (!r.postFilterMask.empty() && r.postFilterMask[c.seed] >= 0)
+        trSIFHforCandByMeta_[i] = simInfoForTrack(r.lastStageTracks()[c.seed]);
+      c.sim = trSIFHforSeedByMeta_[i].label;
+    }
   }
 
 #endif

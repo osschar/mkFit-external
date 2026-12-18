@@ -26,20 +26,19 @@
 // matters on a difference is the spread of the per-EVENT difference between two
 // configurations, which is a join across separate runs on event id, not a
 // projection within one -- and the Event only ever holds the last
-// configuration's fitTracks_. That half lives in mkfit::probe_eff_*.
+// configuration's iteration records. That half lives in mkfit::probe_eff_*.
 
 namespace {
   // sim label -> number of reco tracks associated to it by quality-val's rule,
   // 2*mccount >= nCandHits over the non-seed hits.
   ROOT::RVec<int> an_sim_assoc_counts(const mkfit::Event *ev) {
     ROOT::RVec<int> n(ev->simTracks_.size(), 0);
-    // The trace's copy of the event's seeds. currentSeedTracks() points at the seed vector of the shell's worker slot,
-    // which the slot's next event reuses and which is freed before the analyses run.
+    // The seeds of all iteration records, as the trace concatenates them.
     const mkfit::TrackVec &seeds = ev->trSeeds_;
     std::map<int, int> seed_by_label;
     for (int i = 0; i < (int) seeds.size(); ++i)
       seed_by_label.emplace(seeds[i].label(), i);
-    for (const mkfit::Track &c : ev->fitTracks_) {
+    for (const mkfit::Track &c : ev->allFinalTracks()) {
       mkfit::TrackExtra extra(c.label());
       auto si = seed_by_label.find(c.label());
       if (si != seed_by_label.end())
@@ -163,7 +162,7 @@ void AnRun::RunSimTrackEfficiency() {
             "  the eta and pT PLOTS each release their own cut, which is why their\n"
             "  integrals are larger.\n");
   an_printf("  A configuration COMPARISON does not belong here -- the Event holds only the\n"
-            "  last configuration's fitTracks_, and a paired error bar is a join\n"
+            "  last configuration's iteration records, and a paired error bar is a join\n"
             "  across runs on event id. That is mkfit::probe_eff_*.\n");
 }
 

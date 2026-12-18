@@ -56,9 +56,10 @@ them (`s.TraceFwdSearch()`, `s.LoopNEventsHlt()`, ...). `s.ProcessEvent()` and
 no seed truth.
 
 The probes of the final tracks (`probe_eff_ev()`, `probe_te_ev()`,
-`probe_trkdump_ev()`) read `fitTracks_`, which the shell fills after the
-duplicate cleaner. `candidateTracks_` holds the tracks as exported, before the
-cleaner, for quality-val and the trace.
+`probe_trkdump_ev()`, `probe_rank_event()`) read the final tracks of the event's
+iteration records (`Event::iterations_`), after the duplicate cleaner, as
+quality-val in the shell does. A record keeps each final track's seed
+(`finalSeedIdx`) and the tracks at each stage, one slot per seed.
 
 The scripts run from a build directory and load `probe.C` themselves:
 
