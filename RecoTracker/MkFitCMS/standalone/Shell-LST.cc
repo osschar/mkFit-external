@@ -20,7 +20,7 @@
 
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/AnRun.h"
-#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceDigest.h"
+#include "CmsJuice/Trace/interface/TraceDigest.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceCompare.h"
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceHitOrigin.h"
@@ -974,7 +974,7 @@ namespace mkfit {
   }
 
   // The trace of each event of the range, as TraceFwdSearch() runs it, reduced
-  // to a digest (RdfTrace/TraceDigest.h): one line per record vector with its
+  // to a digest (CmsJuice/Trace/interface/TraceDigest.h): one line per record vector with its
   // size and a hash of its contents, written to fname. Two builds trace the same
   // events identically when their files are equal. With a prefix, the events
   // then go through TraceFwdSearch()'s AnRun analysis, which writes <prefix>.root

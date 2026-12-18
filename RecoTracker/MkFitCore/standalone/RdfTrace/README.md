@@ -53,7 +53,9 @@ virtual `tr_event_id()`, `tr_seed_label()`, `tr_mc_match()` and
 Accessors `tr_candmeta(i)`, `tr_candstate(i)`, ... and the record types are in
 CmsJuice `Trace/interface/TraceStore.h`, which `DataFormats/RntStructs.h`
 includes through MkFitCore's `interface/TraceStore.h`; dictionary in
-`DataFormats/RootDFs_LinkDef.h`.
+`DataFormats/RootDFs_LinkDef.h`. The trace digest (`Shell::TraceDigest()`, the
+trace-file loader) is CmsJuice `Trace/interface/TraceDigest.h`, the one cmsRun's
+writer and `mkFitTraceDigest` use too.
 
 ## Reading it
 
