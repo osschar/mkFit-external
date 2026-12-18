@@ -69,7 +69,7 @@ namespace mkfit::trace_digest {
     for (int i = 0; i < 6; ++i)
       h(s.parameters[i]);
     const float *e = s.errArray();
-    for (unsigned int i = 0; i < mkfit::SMatrixSym66::rep_type::kSize; ++i)
+    for (unsigned int i = 0; i < decltype(mkfit::TrackState::errors)::rep_type::kSize; ++i)
       h(e[i]);
     h(s.charge);
     h(s.valid);
