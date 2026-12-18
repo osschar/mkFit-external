@@ -453,7 +453,6 @@ namespace mkfit {
 
     // ---- seeds: which sim tracks did the search actually get a chance at, and
     // where is each seed, so its hits can be excluded from the association count.
-    std::map<int, int> seed_by_label;      // seed label -> index in the event's seeds
     std::set<int> seeded_sim;
     std::map<int, int> n_seed_for_sim;     // sim label -> how many seeds point at it
     // The same vote over the file's RAW seed collection, before seed cleaning.
@@ -470,7 +469,6 @@ namespace mkfit {
     const TrackVec *seeds = all_seeds.empty() ? nullptr : &all_seeds;
     if (seeds) {
       for (int i = 0; i < (int) seeds->size(); ++i) {
-        seed_by_label.emplace((*seeds)[i].label(), i);
         const auto sifh = ev->simInfoForTrack((*seeds)[i]);
         const int sl = sifh.label;
         if (sl >= 0) ++C.n_vote_ok;

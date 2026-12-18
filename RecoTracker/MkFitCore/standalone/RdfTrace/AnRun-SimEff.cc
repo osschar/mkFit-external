@@ -5,8 +5,6 @@
 
 #include "TH1D.h"
 
-#include <map>
-
 #pragma region Sim-track efficiency
 //==============================================================================
 
@@ -33,20 +31,16 @@ namespace {
   // 2*mccount >= nCandHits over the non-seed hits.
   ROOT::RVec<int> an_sim_assoc_counts(const mkfit::Event *ev) {
     ROOT::RVec<int> n(ev->simTracks_.size(), 0);
-    // The seeds of all iteration records, as the trace concatenates them.
-    const mkfit::TrackVec &seeds = ev->trSeeds_;
-    std::map<int, int> seed_by_label;
-    for (int i = 0; i < (int) seeds.size(); ++i)
-      seed_by_label.emplace(seeds[i].label(), i);
-    for (const mkfit::Track &c : ev->allFinalTracks()) {
-      mkfit::TrackExtra extra(c.label());
-      auto si = seed_by_label.find(c.label());
-      if (si != seed_by_label.end())
-        extra.findMatchingSeedHits(c, seeds[si->second], ev->layerHits_);
-      extra.setMCTrackIDInfo(c, ev->layerHits_, ev->simHitsInfo_, ev->simTracks_, false, false);
-      const int mc = extra.mcTrackID();
-      if (mc >= 0 && mc < (int) n.size()) ++n[mc];
-    }
+    // Each final track of the iteration records, with its own seed's hits left out of the match.
+    for (const auto &r : ev->iterations_)
+      for (int i = 0; i < (int) r.finalTracks.size(); ++i) {
+        const mkfit::Track &c = r.finalTracks[i];
+        mkfit::TrackExtra extra(c.label());
+        extra.findMatchingSeedHits(c, r.seeds[r.finalSeedIdx[i]], ev->layerHits_);
+        extra.setMCTrackIDInfo(c, ev->layerHits_, ev->simHitsInfo_, ev->simTracks_, false, false);
+        const int mc = extra.mcTrackID();
+        if (mc >= 0 && mc < (int) n.size()) ++n[mc];
+      }
     return n;
   }
 
