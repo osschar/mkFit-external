@@ -2,8 +2,8 @@
 #define RecoTracker_MkFitCore_standalone_RdfTrace_TraceFile_h
 
 // Trace files: the v2p2 trace of several events in one ROOT file, in the layout
-// of CMSSW's MkFitFWFF/Trace (TraceRNTupleWriter, written by the cmsRun service
-// MkFitTraceWriter):
+// of CmsJuice's MkFit package (JuiceWriter, written by the cmsRun service
+// MkFitJuiceWriter):
 //
 // - one RNTuple per record type, named as the record (TrCandMeta, TrCandStage,
 //   TrCandState, TrLayerSearch, TrHitMatch, TrKalmanUpdate, TrBkFitUpdate), one
@@ -17,14 +17,14 @@
 //   (TrCandMeta::seed indexes them) and per output track: the five key fields,
 //   idx, label, state, chi2, score, status (Track::Status as 32 bits), n_found,
 //   hit_lyr and hit_idx.
-// - the truth, when the writing job had it (cmsRun: the module MkFitTraceTruth),
+// - the truth, when the writing job had it (cmsRun: the module MkFitJuiceTruthTP),
 //   keyed like the records, with passes of its own: TruthHits (one entry per
 //   layer: layer, n_hits, hit, sim: the hits that have a sim track and that
 //   track), SimTracks (the fields of Seeds; a sim track's label is its index)
 //   and TruthSeeds (one entry per input seed: seed, sim, sim_frac, best_sim,
-//   best_frac). CMSSW's MkFitFWFF/Trace/interface/TraceRNTupleWriter.h says
+//   best_frac). CmsJuice's MkFit/interface/JuiceWriter.h says
 //   how cmsRun makes them. These are the truth source "tp".
-// - the truth of other sources (since 2026-11-26; cmsRun: MkFitTraceTruthNtuple
+// - the truth of other sources (since 2026-11-26; cmsRun: MkFitJuiceTruthNtuple
 //   writes "ntuple"): TruthHits_<source> and SimTracks_<source> with the
 //   fields of TruthHits and SimTracks, TruthSeeds_<source> with those of
 //   TruthSeeds and the input seed's hits (hit_lyr, hit_idx), and
@@ -33,7 +33,7 @@
 //   ts_par, linked). trace_file_load_extras() reads one source, chosen by name;
 //   trace_file_truth_sources() lists those of a file.
 // - mkFit's inputs, when the writing job had them (cmsRun: the module
-//   MkFitTraceInputs), keyed like the records, with passes of their own: Hits
+//   MkFitJuiceInputs), keyed like the records, with passes of their own: Hits
 //   (one entry per layer: layer, n_hits, and per hit idx, x, y, z, err,
 //   detid, det_in_layer, charge_pcm, span_rows, span_cols, and in files since
 //   2026-12-15 charge_raw, the packed 8-bit charge slot that charge_pcm
@@ -44,12 +44,12 @@
 //   geom_version) and Geometry (one entry per distinct geometry: md5, version,
 //   bin, the bytes of TrackerInfo::write_bin_file()).
 // - the origin of each hit's charge, when the writing job had it (cmsRun: the
-//   module MkFitTraceHitOrigin), keyed like the records, with passes of its
+//   module MkFitJuiceHitOrigin), keyed like the records, with passes of its
 //   own: TruthHitOrigin (one entry per layer: layer, n_hits, and per hit with
 //   simulated charge hit, sim, f_own, f_sec, f_pu, f_unm, cls, sec_pdg,
 //   sec_proc, and in files since 2026-11-24 the pileup's part f_pu_own,
 //   f_pu_sec, f_pu_unm, cls_all, sim_all, sec_pdg_all, sec_proc_all). CMSSW's
-//   TraceRNTupleWriter.h says what they mean.
+//   JuiceWriter.h says what they mean.
 //
 // TraceFileWriter writes this layout from the standalone. trace_file_events()
 // and trace_file_load() read such a file back into TraceStores (in the
@@ -179,7 +179,7 @@ namespace mkfit {
   // pileup sim hits) and from signal links whose sim hit was not found (f_unm);
   // the rest is noise. cls: the largest of own, secondary, unknown (pileup +
   // unmatched). These fields are the signal's.
-  // The pileup's part (files written with it; CMSSW's TraceRNTupleWriter.h):
+  // The pileup's part (files written with it; CmsJuice's JuiceWriter.h):
   // f_pu split into f_pu_own, f_pu_sec, f_pu_unm by the same rule with the
   // pileup event's SimTracks (f_pu_unm: pileup charge whose sim hit was not
   // found or not given to the writing job); cls_all, the largest of own (f_own
@@ -229,7 +229,7 @@ namespace mkfit {
   };
 
   //==============================================================================
-  // TraceFileWriter -- the layout of CMSSW's TraceRNTupleWriter, from the standalone
+  // TraceFileWriter -- the layout of CmsJuice's JuiceWriter, from the standalone
   //==============================================================================
 
   class TraceFileWriter {

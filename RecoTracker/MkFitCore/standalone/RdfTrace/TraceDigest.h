@@ -273,7 +273,7 @@ namespace mkfit::trace_digest {
       fprintf(f, "%4d %-17s %9zu %016llx\n", event, d.name, d.size, (unsigned long long)d.hash);
   }
 
-  // One line per vector in the format of CMSSW's MkFitFWFF/Trace (the service's printDigest and
+  // One line per vector in the format of CmsJuice's MkFit package (the service's printDigest and
   // mkFitTraceDigest), so a trace from cmsRun and the same trace loaded here compare with diff:
   //   MKFITTRACE digest <run>:<lumi>:<event> <module> pass=<pass> <vector> <size> <hash>
   // key is everything between "digest" and the vector name (TraceFileEvent::key_string()).

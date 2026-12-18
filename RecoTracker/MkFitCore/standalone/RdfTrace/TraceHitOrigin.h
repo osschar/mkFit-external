@@ -2,8 +2,8 @@
 #define RecoTracker_MkFitCore_standalone_RdfTrace_TraceHitOrigin_h
 
 // The origin of each hit's charge (the trace file's TruthHitOrigin, written by
-// CMSSW's MkFitFWFF/Trace module MkFitTraceHitOrigin) against the other truth
-// of the same event: the TrackingParticle labels of TruthHits (MkFitTraceTruth,
+// CmsJuice's module MkFitJuiceHitOrigin) against the other truth
+// of the same event: the TrackingParticle labels of TruthHits (MkFitJuiceTruthTP,
 // "way 1") and, when given, the labels of a standalone sample's event of the
 // same physics event (writeMemoryFile's). And what mkFit picked: the accepted
 // hit matches of the trace, the backward fit's hits and the output tracks'
