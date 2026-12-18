@@ -262,7 +262,7 @@ namespace mkfit {
 
 #ifdef MKFIT_TRACE
     // The trace maps, with the trace's own copy of the seeds and their truth, while
-    // the current seeds (ctx.seeds) are still those of this event's search and
+    // the current seeds (the iteration record's) are those of this event's search and
     // candidateTracks_ holds its tracks. Without a search there are no seeds.
     if (ctx.ev->currentSeedTracks_)
       ctx.ev->build_trace_maps_etc();
@@ -391,9 +391,11 @@ namespace mkfit {
       // Check nans in seeds.
       builder.seed_post_cleaning(seeds);
 
-      ctx.ev->setCurrentSeedTracks(seeds);
+      // The iteration's record, with the seeds as given to mkFit, which become the event's current seeds. This path
+      // fills only the seeds and the final tracks.
+      IterationRecord &rec = ctx.ev->begin_iteration(m_it_index, itconf.m_track_algorithm, seeds);
 
-      builder.find_tracks_load_seeds(seeds, false); // false - seeds not sorted
+      builder.find_tracks_load_seeds(rec.seeds, false); // false - seeds not sorted
 
 // ********** NOTE: FORWARD SEARCH COMMENTED OUT **********
       // builder.findTracksStandardv2p2();
@@ -447,12 +449,17 @@ namespace mkfit {
 
       ctx.ev->candidateTracks_ = ctx.tracks; // For quality-val and tracing
       ctx.ev->resetCandSeedLinks();
-      ctx.ev->recordCandSeedLinks(seeds, builder.ref_eocc());
+      ctx.ev->recordCandSeedLinks(rec.seeds, builder.ref_eocc());
 
       // Final fit
       builder.import_tracks(out_tracks);
       builder.fittracks();
       builder.export_tracks(ctx.ev->fitTracks_);
+
+      // The final fit keeps the tracks and their order: each one's seed is that of its exported track.
+      rec.finalTracks = ctx.ev->fitTracks_;
+      for (const auto &l : ctx.ev->candSeedLinks_)
+        rec.finalSeedIdx.push_back(l.seed_idx);
 
     #ifndef MKFIT_TRACE
       ctx.ev->resetCurrentSeedTracks();
@@ -807,7 +814,7 @@ namespace mkfit {
 
 #ifdef MKFIT_TRACE
     // The trace maps, with the trace's own copy of the seeds and their truth, while
-    // the current seeds (ctx.seeds) are still those of this event's search and
+    // the current seeds (the iteration record's) are those of this event's search and
     // candidateTracks_ holds its tracks. Without a search there are no seeds.
     if (ctx.ev->currentSeedTracks_)
       ctx.ev->build_trace_maps_etc();

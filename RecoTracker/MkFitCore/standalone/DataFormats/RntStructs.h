@@ -145,7 +145,8 @@ struct FailedPropInfo {
 struct TrCandMeta {
   int id;
   int event;
-  int seed = -1;        // index of seed in Event::trSeeds_
+  int seed = -1;        // index of the seed in Event::iterations_[iteration].seeds; without records, in Event::trSeeds_
+  int iteration = -1;   // index into Event::iterations_; -1 when the driver keeps no iteration records
   // The seed's label. It equals the seed's index in Event::seedTracks_ only after
   // Event::relabelSeedTracksSequentially().
   int global_seed = -1;
@@ -168,7 +169,7 @@ struct TrCandStage {
   int parent_stage_id = -1; // previous stage (for multi-stage linkage)
 
   int stage = 0;            // 0=FwdSearch, 1=BkwFit, 2=BkwSearch, as in SteeringParams::IterationType_e
-  int iteration_idx = 0;    // which iteration
+  int iteration_idx = 0;    // index into Event::iterations_, as its TrCandMeta::iteration
 
   int root_state_id = -1;   // first state in this stage
   int final_state_id = -1;  // best final state in this stage

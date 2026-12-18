@@ -75,6 +75,36 @@ namespace mkfit {
 
   typedef std::vector<SimHitState> SHSVec;
 
+  //==============================================================================
+  // IterationRecord
+  //==============================================================================
+
+  // One iteration's run in the shell (Shell::ProcessEvent()): the seeds given to mkFit, after cleaning and selection,
+  // and the tracks at each stage with one slot per seed, indexed by CombCandidate::seed_origin_index(). A slot of a
+  // seed removed before the stage holds a default Track (nTotalHits() == 0). The stage slots keep the missing hits;
+  // Shell::ProcessEvent() exports finalTracks without them. A vector or mask is empty when its stage or step did not
+  // run. Shell::RunLSTintoPix() fills only the seeds and the final tracks.
+  struct IterationRecord {
+    // Mask values. Filters: the index of the candidate that passed (0 the best, k > 0 promoted), or -1, removed.
+    // Gate: 1 kept the backward search's candidate, 0 restored the candidate from before the search. Duplicates:
+    // 1 marked duplicate and removed, 0 kept. kNotReached: the seed had no candidate at that step.
+    static constexpr signed char kNotReached = -2;
+
+    int iteration_index = -1;  // index of the iteration's IterationConfig in Config::ItrInfo
+    int track_algorithm = -1;
+    TrackVec seeds;
+
+    TrackVec fwdTracks;    // after the forward search, before the pre-fit filter
+    TrackVec bkFitTracks;  // after the backward fit, before the backward search or the post-fit filter
+    TrackVec bkTracks;     // after the backward search, before the gate and the post-fit filter
+    std::vector<TrackState> pcaStates;  // at the point of closest approach, for the post-fit filter's survivors
+
+    std::vector<signed char> preFilterMask, gateMask, postFilterMask, dupMask;
+
+    TrackVec finalTracks;           // the output, after the duplicate cleaner
+    std::vector<int> finalSeedIdx;  // each final track's seed, parallel to finalTracks
+  };
+
   struct DataFile;
 
   class Event {
@@ -170,6 +200,13 @@ namespace mkfit {
     TrackVec simTracks_, seedTracks_, candidateTracks_, fitTracks_;
     TrackVec cmsswTracks_;
 
+    // The shell's iteration records, in the order the iterations ran. begin_iteration() starts one with the seeds
+    // given to mkFit and makes them the current seeds; the trace stamps each candidate with the record's index.
+    // The record stays valid until the next begin_iteration().
+    std::vector<IterationRecord> iterations_;
+    IterationRecord &begin_iteration(int iteration_index, int track_algorithm, const TrackVec &seeds);
+    int currentIteration() const { return currentIteration_; }
+
     // Where each candidate track's seed is: the seeds each iteration gave to mkFit (after cleaning and merging, as
     // imported), and for each track in candidateTracks_ its iteration and seed_origin_index() there. Filled at each
     // export, before the duplicate cleaner, by the drivers and the shell; quality-val reads it.
@@ -195,6 +232,7 @@ namespace mkfit {
 
     const TrackVec *currentSeedTracks_ = nullptr;
     mutable std::vector<SimInfoFromHits> currentSeedSimFromHits_;
+    int currentIteration_ = -1;  // index into iterations_, -1 without records
 
   #ifdef MKFIT_TRACE
     // Not thread safe within event, multiple Events ok.
@@ -208,22 +246,11 @@ namespace mkfit {
     // The v2p2 search's work in this event (V2P2_COUNT() in MkFinderV2p2.cc).
     mutable TrCompPerf trCompPerf_;
 
-    // Copied from the current seeds in build_trace_maps_etc(), because the driver's
+    // Copied from the current seeds in build_trace_maps_etc(), because a driver's
     // per-iteration seed vector may be temporary. It holds the last traced iteration
     // only, and the per-iteration copy keeps no link to a seed's index in seedTracks_.
+    // The shell keeps every iteration's seeds in iterations_.
     mutable TrackVec trSeeds_;
-    /* *** for multiple iteration tracing ***
-      could be made std::vector<TrackVec> trSeedsPerIter_;
-      but then would also need:
-      struct IterTraceInfo {
-        int meta_begin = 0;
-        int state_begin = 0;
-        int seed_begin = 0;  // Index into trSeedsPerIter_
-        int iteration_idx = 0;
-        int search_direction = 0;
-      };
-      mutable std::vector<IterTraceInfo> trIterInfos_;
-    */
 
     mutable SeedVecInsp seedVecInsp_; // describe mixture of input seeds for HLT setup
 
@@ -281,6 +308,7 @@ namespace mkfit {
 
     int trace_new_cand_meta(int event, int seed_index) const {
       auto &cm = trace_candmeta({ -1, event, seed_index });
+      cm.iteration = currentIteration_;
       return cm.id;
     }
     // always do stage and initial state together
@@ -292,6 +320,7 @@ namespace mkfit {
     trace_new_cand_stage_and_state(int meta_id, int parent_stage_id, int stage, int layer, const EBiVec3 &kine, const TrackState &state) const {
       assert(stage >= 0 && stage <= 2 && "stage expected to be between 0 and 2");
       auto &cstage = trace_candstage({ -1, meta_id, parent_stage_id, stage });
+      cstage.iteration_idx = trCandMetas_[meta_id].iteration;
       auto &cstate = trace_candstate({ -1, -1, meta_id, cstage.id, layer, 0, kine, state });
       cstage.root_state_id = cstate.id;
       return { cstage.id, cstate.id };

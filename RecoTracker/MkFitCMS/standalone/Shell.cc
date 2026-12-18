@@ -280,6 +280,16 @@ namespace mkfit {
         }
       }
 
+      if (itconf.m_requires_seed_hit_sorting) {
+        for (auto &s : seeds)
+          s.sortHitsByLayer();  // sort seed hits for the matched hits (I hope it works here)
+      }
+
+      // The iteration's record, with the seeds as given to mkFit, which become the event's current seeds. An
+      // iteration without seeds leaves a record without seeds.
+      IterationRecord &rec = ctx.ev->begin_iteration(m_it_index, itconf.m_track_algorithm, seeds);
+      const int n_seeds = rec.seeds.size();
+
       if (seeds.empty()) {
         if (seed_select != SS_UseAll)
           printf("Shell::ProcessEvent requested seed not found among seeds of the selected iteration.\n");
@@ -288,14 +298,7 @@ namespace mkfit {
         return;
       }
 
-      if (itconf.m_requires_seed_hit_sorting) {
-        for (auto &s : seeds)
-          s.sortHitsByLayer();  // sort seed hits for the matched hits (I hope it works here)
-      }
-
-      ctx.ev->setCurrentSeedTracks(seeds);
-
-      builder.find_tracks_load_seeds(seeds, do_seed_clean);
+      builder.find_tracks_load_seeds(rec.seeds, do_seed_clean);
 
       // enable through --build-mimi-v2p2
       if (Config::mimiUseV2p2) {
@@ -308,6 +311,9 @@ namespace mkfit {
 
       printf("Shell::ProcessEvent post fwd search: %d comb-cands\n", builder.ref_eocc().size());
 
+      rec.fwdTracks.resize(n_seeds);
+      builder.export_best_comb_cands_to_slots(rec.fwdTracks);
+
       // Pre backward-fit filtering.
       filter_candidates_func pre_filter;
       if (do_backward_fit && itconf.m_pre_bkfit_filter)
@@ -319,8 +325,10 @@ namespace mkfit {
       else if (do_backward_fit)
         pre_filter = StdSeq::qfilter_nan_n_silly<TrackCand>;
       // pre_filter can be null if we are not doing backward fit as nan_n_silly will be run below.
-      if (pre_filter)
-        builder.filter_comb_cands(pre_filter, true);
+      if (pre_filter) {
+        rec.preFilterMask.assign(n_seeds, IterationRecord::kNotReached);
+        builder.filter_comb_cands(pre_filter, true, &rec.preFilterMask);
+      }
 
       printf("Shell::ProcessEvent post pre-bkf-filter (%s) and nan-filter (%s) filter: %d comb-cands\n",
              b2a(bool(itconf.m_pre_bkfit_filter)), b2a(do_backward_fit), builder.ref_eocc().size());
@@ -348,12 +356,21 @@ namespace mkfit {
 
         builder.backwardFit();
 
+        rec.bkFitTracks.resize(n_seeds);
+        builder.export_best_comb_cands_to_slots(rec.bkFitTracks);
+
         if (do_backward_search) {
           builder.beginBkwSearch();
           if (Config::mimiUseV2p2 && m_bkw_search_v2p2)
             builder.findTracksStandardv2p2(SteeringParams::IT_BkwSearch);
           else
             builder.findTracksCloneEngine(SteeringParams::IT_BkwSearch);
+
+          // Repacks the best candidates' hits once, here, so that they can be exported; the post-fit filter then
+          // does not repack them again.
+          builder.repack_best_cands_post_bkw_search();
+          rec.bkTracks.resize(n_seeds);
+          builder.export_best_comb_cands_to_slots(rec.bkTracks);
         }
 
         printf("Shell::ProcessEvent post backward fit (%s) / search (%s): %d comb-cands\n",
@@ -369,7 +386,11 @@ namespace mkfit {
       else
         post_filter = StdSeq::qfilter_nan_n_silly<TrackCand>;
       // post_filter is always at least doing nan_n_silly filter.
-      builder.filter_comb_cands(post_filter, true);
+      rec.postFilterMask.assign(n_seeds, IterationRecord::kNotReached);
+      const bool bkw_gate = do_backward_fit && do_backward_search && builder.ref_eocc().hasBkwSearchGate();
+      if (bkw_gate)
+        rec.gateMask.assign(n_seeds, IterationRecord::kNotReached);
+      builder.filter_comb_cands(post_filter, true, &rec.postFilterMask, bkw_gate ? &rec.gateMask : nullptr);
 
       printf("Shell::ProcessEvent post post-bkf-filter (%s) and nan-filter (true): %d comb-cands\n",
              b2a(do_backward_fit && itconf.m_post_bkfit_filter), builder.ref_eocc().size());
@@ -384,15 +405,45 @@ namespace mkfit {
 
       builder.export_best_comb_cands(out_tracks, true);
 
+      // Each exported track's seed, in the order of the export.
+      std::vector<int> track_seed;
+      for (int i = 0; i < builder.ref_eocc().size(); ++i)
+        if (!builder.ref_eocc()[i].empty())
+          track_seed.push_back(builder.ref_eocc()[i].seed_origin_index());
+      assert(track_seed.size() == out_tracks.size());
+
+      if (do_backward_fit && trackerInfo.prop_config().propagate_to_pca) {
+        rec.pcaStates.resize(n_seeds);
+        for (int i = 0; i < (int)out_tracks.size(); ++i)
+          rec.pcaStates[track_seed[i]] = out_tracks[i].state();
+      }
+
       // Publish the tracks as exported, before the duplicate cleaner, with the link to each one's seed: quality-val
       // and the trace use them (TrCandMeta::cand indexes this vector). ctx.tracks goes on to the cleaner.
       ctx.ev->candidateTracks_ = out_tracks;
       ctx.ev->resetCandSeedLinks();
-      ctx.ev->recordCandSeedLinks(seeds, builder.ref_eocc());
+      ctx.ev->recordCandSeedLinks(rec.seeds, builder.ref_eocc());
 
+      // Runs the duplicate cleaner as its marker followed by remove_duplicates(), so that the record keeps the marks.
       if (do_remove_duplicates && itconf.m_duplicate_cleaner) {
-        itconf.m_duplicate_cleaner(out_tracks, itconf, trackerInfo, eoh.refBeamSpot());
+        if (!itconf.m_duplicate_marker)
+          throw std::runtime_error("Shell::ProcessEvent: the duplicate cleaner '" + itconf.m_duplicate_cleaner_name +
+                                   "' has no marker");
+        itconf.m_duplicate_marker(out_tracks, itconf, trackerInfo, eoh.refBeamSpot());
+        rec.dupMask.assign(n_seeds, IterationRecord::kNotReached);
+        int n_kept = 0;
+        for (int i = 0; i < (int)out_tracks.size(); ++i) {
+          const bool dup = out_tracks[i].getDuplicateValue();
+          rec.dupMask[track_seed[i]] = dup ? 1 : 0;
+          if (!dup)
+            track_seed[n_kept++] = track_seed[i];
+        }
+        track_seed.resize(n_kept);
+        StdSeq::remove_duplicates(out_tracks);
       }
+
+      rec.finalTracks = out_tracks;
+      rec.finalSeedIdx = std::move(track_seed);
 
       // The final tracks, for the probes and the trace analyses.
       ctx.ev->fitTracks_ = out_tracks;

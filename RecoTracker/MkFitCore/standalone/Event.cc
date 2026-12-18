@@ -74,6 +74,9 @@ namespace mkfit {
     fitTracks_.clear();
     cmsswTracks_.clear();
     resetCandSeedLinks();
+    resetCurrentSeedTracks();
+    iterations_.clear();
+    currentIteration_ = -1;
     beamSpot_ = {};
 
   #ifdef MKFIT_TRACE
@@ -930,6 +933,17 @@ namespace mkfit {
     currentSeedSimFromHits_.clear();
   }
 
+  IterationRecord &Event::begin_iteration(int iteration_index, int track_algorithm, const TrackVec &seeds) {
+    currentIteration_ = iterations_.size();
+    IterationRecord &rec = iterations_.emplace_back();
+    rec.iteration_index = iteration_index;
+    rec.track_algorithm = track_algorithm;
+    rec.seeds = seeds;
+    // emplace_back() can move the earlier records: the current seeds are set here, after it, and only here.
+    setCurrentSeedTracks(rec.seeds);
+    return rec;
+  }
+
   void Event::resetCandSeedLinks() {
     importedSeeds_.clear();
     candSeedLinks_.clear();
@@ -1035,6 +1049,12 @@ namespace mkfit {
     total += seedTracks_.size() * sizeof(Track);
     total += candidateTracks_.size() * sizeof(Track);
     total += fitTracks_.size() * sizeof(Track);
+    for (const auto &r : iterations_) {
+      total += (r.seeds.size() + r.fwdTracks.size() + r.bkFitTracks.size() + r.bkTracks.size() + r.finalTracks.size()) *
+               sizeof(Track);
+      total += r.pcaStates.size() * sizeof(TrackState) + r.finalSeedIdx.size() * sizeof(int);
+      total += r.preFilterMask.size() + r.gateMask.size() + r.postFilterMask.size() + r.dupMask.size();
+    }
 
     // Trace data (if MKFIT_TRACE is defined)
     #ifdef MKFIT_TRACE
