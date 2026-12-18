@@ -22,6 +22,9 @@ those PRs. [CHANGES-v2p2-bench-trace.md](CHANGES-v2p2-bench-trace.md) lists ever
   scaling: on phi3 the forward search was 6.6 times faster on 64 threads than on one with them, 16.8 times without.
   v2p2 thread scaling measured with a standalone build from before these two commits is therefore too low; V2 and
   CMSSW were not affected.
+- both: the shell records each iteration it runs, and its quality-val, the probes and the trace analyses read the
+  final tracks from that record, after the duplicate cleaner; see
+  [Probes, knobs and tracing](#probes-knobs-and-tracing).
 
 Build, on a UCSD uaf (el9), tested 2026-12-14:
 ```
@@ -173,6 +176,15 @@ Two READMEs map the tools for measuring the v2p2 finder from the standalone shel
   taps, which are `Shell` methods, and the driver scripts;
 - [RecoTracker/MkFitCore/standalone/RdfTrace/README.md](RecoTracker/MkFitCore/standalone/RdfTrace/README.md):
   the trace of the v2p2 search (`EVENT_RDF_TRACE`) and its RDataFrame analysis.
+
+The shell keeps a record of each iteration it runs, `Event::iterations_` (`IterationRecord` in
+[RecoTracker/MkFitCore/standalone/Event.h](RecoTracker/MkFitCore/standalone/Event.h)): the seeds given to mkFit, after
+cleaning and selection; the tracks after the forward search, the backward fit and the backward search, one slot per
+seed (`CombCandidate::seed_origin_index()`); a mask per seed for the filter before the fit, the backward-search gate,
+the filter after the fit and the duplicate cleaner; the states at the point of closest approach with `--include-pca`;
+and the final tracks with each one's seed. quality-val in the shell, the probes and the trace analyses read the final
+tracks, after the duplicate cleaner. `mkFit` without `--shell` keeps `Event::candidateTracks_` and `fitTracks_`, and
+its quality-val counts the tracks before the duplicate cleaner.
 
 ## RntDumpers -- ROOT NTuple Dumpers
 

@@ -23,7 +23,19 @@ The branches `v2p2-bench-trace` of trackreco/cmssw and trackreco/mkFit-external 
   same efficiency. The timings in `Bench/RESULTS-2026-12.md` are with v8. Pixel hits carry their cluster charge
   per cm of sensor thickness, in the hit's 8-bit charge slot, for the seeder's merged-cluster tag; it changes no
   track.
-- **17 December.** A build with `MPT_SIZE=1` compiles without editing `Makefile.config`.
+- **17 December.** A build with `MPT_SIZE=1` compiles without editing `Makefile.config`. The probes and the trace
+  analyses read the tracks after the duplicate cleaner; most of them read the tracks before it since 10 December. The
+  efficiency of the trace analyses and of `probe_eff` counts only charged sim tracks, as MTV does, and the trace
+  analyses take an event's seeds from the trace, not from the shell's worker slot.
+- **18 December.** The shell keeps a record of each iteration it runs: the seeds given to mkFit; the tracks after the
+  forward search, the backward fit and the backward search, one per seed; the decisions of the filters, of the
+  backward-search gate and of the duplicate cleaner, one entry per seed; and the final tracks with each one's seed.
+  quality-val in the shell, the probes and the trace analyses read the final tracks from it. The shell's quality-val
+  therefore no longer counts the duplicates the cleaner removes, and its numbers are lower than before. `mkFit`
+  without `--shell` is unchanged, and its quality-val still counts the tracks before the duplicate cleaner. The trace's
+  efficiency takes each track's own seed; before, it took the first seed with the track's label, which a particle's
+  seeds share. In CMSSW nothing changes: the duplicate cleaners are registered with their marking step, and the
+  filters can report their decision per seed.
 
 ## Commits
 
@@ -34,6 +46,9 @@ trackreco/cmssw, on top of #208 (4bd6e69):
 - 7c6da99 module shapes carry the pixel pitch
 - 4cba34d geometry file format 6, with the pitch
 - 590c299 pixel hits carry their cluster charge; the strip charge accessors are named for strips
+- c8742c6 each duplicate cleaner is registered with its marking step
+- c2913fd the filters report their decision per seed; the best candidates' repack after the backward search in a pass
+  of its own; the export of the best candidates into one slot per seed
 
 trackreco/mkFit-external, on top of #16 (038cfed):
 - cb988ac quality-val finds each track's seed through a link recorded at the export
@@ -52,3 +67,9 @@ trackreco/mkFit-external, on top of #16 (038cfed):
 - d204314 `make` fetches the format-6 phase-2 geometry, v9
 - e9895ed the layer dump prints a hit's pixel or strip charge
 - 354f6c5 no `-Werror=array-bounds` at `MPT_SIZE=1`
+- a80941e the probes and the trace analyses read the tracks after the duplicate cleaner
+- 62ad1fc the trace analyses' seeds from the trace, the stage-2 index guarded, charged sim tracks in the efficiency
+- bf37628 the shell records each iteration: seeds, the tracks of each stage, the decisions, the final tracks (needs
+  cmssw c8742c6 and c2913fd)
+- 30780ae quality-val in the shell, the probes and the trace analyses read the iteration records
+- bcfa6d8 the trace's efficiency takes each track's own seed
