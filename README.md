@@ -42,6 +42,10 @@ git checkout -b v2p2-bench-trace trackreco/v2p2-bench-trace
 # this keeps git status clean, so git pull works.
 printf '%s\n' '!/RecoTracker/MkFitCore/standalone/' '!/RecoTracker/MkFitCMS/standalone/' >> .git/info/sparse-checkout
 git read-tree -mu HEAD
+# The trace's records and digest, the header-only package CmsJuice/Trace: MkFitCore takes them from there, and every
+# build with ROOT needs them. Only that package of CmsJuice is checked out.
+git clone --filter=blob:none --sparse git@github.com:osschar/CmsJuice.git
+git -C CmsJuice sparse-checkout set Trace
 cd ../..
 git clone -b v2p2-bench-trace git@github.com:trackreco/mkFit-external.git
 mkdir standalone
@@ -78,6 +82,7 @@ release plus the branch. To update, pull both checkouts together, since two of t
 build:
 ```
 cd $CMSSW_BASE/src && git pull
+cd $CMSSW_BASE/src/CmsJuice && git pull
 cd $CMSSW_BASE/../mkFit-external && git pull
 cd $CMSSW_BASE/../standalone && make WITH_ROOT=1 -j 16
 ```
@@ -103,13 +108,16 @@ $B/bench-plots.py -o bench-$(hostname -s)/plots --bench-html bench-$(hostname -s
 
 `main` goes with the CMSSW code of trackreco/cmssw#197 (MkFinderV2p2, branch `mkfinder-v2p2-final-2`) and trackreco/cmssw#196 (the standalone trees removed from CMSSW), both on cms-sw master, until they are merged into cms-sw. For CMSSW from before cms-sw#52259 use the tag `pre-v2p2`.
 
-The sources of `RecoTracker/MkFitCore`, `RecoTracker/MkFitCMS` and `FWCore/Utilities` come from a CMSSW src directory. Everything else comes from this repository: the standalone trees `RecoTracker/MkFitCore/standalone` and `RecoTracker/MkFitCMS/standalone`, at the same paths as they had in CMSSW, the external headers and the geometry plugins. Some data files (geometry binary dumps) are automatically retrived from the web (from `phi1.t2.ucsd.edu`).
+The sources of `RecoTracker/MkFitCore`, `RecoTracker/MkFitCMS` and `FWCore/Utilities` come from a CMSSW src directory, and so do, for a build with ROOT, the trace's records and digest: the header-only package `CmsJuice/Trace` of https://github.com/osschar/CmsJuice, which MkFitCore's `interface/TraceStore.h` includes. Everything else comes from this repository: the standalone trees `RecoTracker/MkFitCore/standalone` and `RecoTracker/MkFitCMS/standalone`, at the same paths as they had in CMSSW, the external headers and the geometry plugins. Some data files (geometry binary dumps) are automatically retrived from the web (from `phi1.t2.ucsd.edu`).
 
 Run `configure` from a build directory outside this checkout. It writes the top-level `Makefile`, creates the `objs-*` directories and copies the build options, `Makefile.config`, into the build directory; edit that copy. With an existing CMSSW environment:
 ```
 git clone git@github.com:trackreco/mkFit-external.git
 # the build also needs FWCore/Utilities in the src directory:
 (cd $CMSSW_BASE/src && git cms-addpkg FWCore/Utilities)
+# and a build with ROOT needs CmsJuice/Trace there:
+(cd $CMSSW_BASE/src && git clone --filter=blob:none --sparse git@github.com:osschar/CmsJuice.git &&
+ git -C CmsJuice sparse-checkout set Trace)
 mkdir standalone
 cd standalone
 ../mkFit-external/configure $CMSSW_BASE/src
