@@ -54,9 +54,10 @@ namespace mkfit {
     int n_detail = 10;  // seed pairs whose first difference is printed in full
   };
 
-  // A as trace_file_set_event() leaves it (seedTracks_ the cleaned seeds,
-  // candidateTracks_ the output tracks, truth applied), xa its extras; B as
-  // Shell::ProcessEventStd() leaves it, with its current seeds set to trSeeds_.
+  // A as trace_file_set_event() leaves it (seedTracks_ the cleaned seeds, an
+  // iteration record with them and the output tracks, truth applied), xa its
+  // extras; B as Shell::ProcessEventStd() leaves it (its iteration record), with
+  // its current seeds set to trSeeds_.
   void trace_compare_same_event(const Event &A, const TraceFileExtras &xa, const Event &B,
                                 const TraceCompareOptions &opt);
 

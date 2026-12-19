@@ -1304,12 +1304,6 @@ namespace mkfit {
 
     collect_events_std(ev_first, ev_last, n_thr, ev_vec);
 
-    // Each event's current seeds are left pointing at the slot's seed vector, which the next event of the slot
-    // overwrites (an_sim_seed_counts() then reads another event's seeds). Point them at the event's own copy,
-    // trSeeds_, the seeds of its search, as a loaded event has them.
-    for (const Event *ev : ev_vec)
-      const_cast<Event *>(ev)->setCurrentSeedTracks(ev->trSeeds_);
-
     FILE *df = nullptr;
     if (digest_fname) {
       df = fopen(digest_fname, "w");
@@ -1334,8 +1328,9 @@ namespace mkfit {
         fe.module = "mkFit";
         fe.n_seeds_in = ev->seedTracks_.size();
         fe.n_seeds = ev->trSeeds_.size();
-        fe.n_tracks = ev->candidateTracks_.size();
-        for (const Track &t : ev->candidateTracks_)
+        const TrackVec out_tracks = ev->allFinalTracks();
+        fe.n_tracks = out_tracks.size();
+        for (const Track &t : out_tracks)
           fe.out_labels.push_back(t.label());
         if (w) {
           const TraceFileExtras x = trace_file_extras_of(*ev);

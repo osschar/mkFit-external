@@ -1510,7 +1510,7 @@ namespace mkfit {
 
     out("\n## 4. Output tracks (after duplicate removal)\n");
     const TrackVec &ta_v = xa.tracks;
-    const TrackVec &tb_v = B.candidateTracks_;
+    const TrackVec tb_v = B.allFinalTracks();
     std::multimap<std::vector<std::uint64_t>, int> tb_by_keys;
     for (int i = 0; i < (int)tb_v.size(); ++i) {
       bool ok;

@@ -103,18 +103,21 @@ namespace mkfit {
     // as in CmsJuice's JuiceWriter.
     struct TrackTuple {
       KeyFields key;
-      std::shared_ptr<std::int32_t> idx, label, n_found;
+      std::shared_ptr<std::int32_t> idx, label, n_found, seed_idx;
       std::shared_ptr<TrackState> state;
       std::shared_ptr<float> chi2, score;
       std::shared_ptr<std::uint32_t> status;
       std::shared_ptr<std::vector<std::int32_t>> hit_lyr, hit_idx;
       std::unique_ptr<ROOT::RNTupleWriter> writer;
 
-      void open(const char *name, const char *what, TDirectory &dir) {
+      // with_seed_idx: also the column seed_idx (Tracks of the standalone's writer).
+      void open(const char *name, const char *what, TDirectory &dir, bool with_seed_idx = false) {
         auto model = ROOT::RNTupleModel::Create();
         key.make(*model);
         idx = model->MakeField<std::int32_t>("idx", what);
         label = model->MakeField<std::int32_t>("label");
+        if (with_seed_idx)
+          seed_idx = model->MakeField<std::int32_t>("seed_idx", "the track's seed, an index into Seeds");
         state = model->MakeField<TrackState>("state");
         chi2 = model->MakeField<float>("chi2");
         score = model->MakeField<float>("score");
@@ -126,13 +129,15 @@ namespace mkfit {
                                                               "HitOnTrack::index of the hits on the track, in order");
         writer = ROOT::RNTupleWriter::Append(std::move(model), name, dir, write_options());
       }
-      void fill(const TraceFileEvent &ev, int p, const TrackVec &v) {
+      void fill(const TraceFileEvent &ev, int p, const TrackVec &v, const std::vector<int> *seeds_of = nullptr) {
         static_assert(sizeof(Track::Status) == sizeof(std::uint32_t));
         key.set(ev, p);
         for (int i = 0; i < (int)v.size(); ++i) {
           const Track &t = v[i];
           *idx = i;
           *label = t.label();
+          if (seed_idx)
+            *seed_idx = seeds_of && i < (int)seeds_of->size() ? (*seeds_of)[i] : -1;
           *state = t.state();
           *chi2 = t.chi2();
           *score = t.score();
@@ -484,7 +489,7 @@ namespace mkfit {
     m_impl->events = ROOT::RNTupleWriter::Append(std::move(model), kEventsName, dir, write_options());
 
     m_impl->seeds.open("Seeds", "the seed's index after mkFit's seed cleaning, TrCandMeta::seed", dir);
-    m_impl->tracks.open("Tracks", "the track's index in mkFit's output", dir);
+    m_impl->tracks.open("Tracks", "the track's index in mkFit's output", dir, true);
     m_impl->truthHits.open(dir);
     m_impl->simTracks.open("SimTracks", "the sim track's index, also its label", dir);
     m_impl->truthSeeds.open(dir);
@@ -531,7 +536,7 @@ namespace mkfit {
     if (x && x->has_seeds)
       I.seeds.fill(ev, p, x->seeds);
     if (x && x->has_tracks)
-      I.tracks.fill(ev, p, x->tracks);
+      I.tracks.fill(ev, p, x->tracks, &x->track_seed_idx);
     if (x && x->has_truth) {
       const int tp = I.truthPasses[{ev.run, ev.lumi, ev.event, ev.module}]++;
       I.truthHits.fill(ev, tp, x->truth.layers);
@@ -875,6 +880,15 @@ namespace mkfit {
       long long none = 0;
       load_tracks(fname, "Seeds", index, true, none, [&](int e) -> TrackVec & { return extras[e].seeds; });
       load_tracks(fname, "Tracks", index, true, none, [&](int e) -> TrackVec & { return extras[e].tracks; });
+      {
+        auto reader = ROOT::RNTupleReader::Open("Tracks", fname);
+        if (reader->GetDescriptor().FindFieldId("seed_idx") != ROOT::kInvalidDescriptorId) {
+          auto vSeedIdx = reader->GetView<std::int32_t>("seed_idx");
+          for_each_row(*reader, "Tracks", index, true, none, [&](int e, ROOT::NTupleSize_t i) {
+            extras[e].track_seed_idx.push_back(vSeedIdx(i));
+          });
+        }
+      }
       for (int e = 0; e < (int)events.size(); ++e) {
         TraceFileExtras &x = extras[e];
         if ((int)x.seeds.size() != events[e].n_seeds || (int)x.tracks.size() != events[e].n_tracks)
@@ -1252,14 +1266,89 @@ namespace mkfit {
     return buf;
   }
 
+  namespace {
+    // The file's event as one iteration record (index 0): the cleaned seeds, the output tracks as the final tracks,
+    // each with its seed. Made by hand, not by Event::begin_iteration(), which makes the seeds the current ones and so
+    // computes their sim information from hits the Event does not have yet. Metas loaded with iteration -1 (a file
+    // from before TrCandMeta::iteration) get 0, and so do stages with iteration_idx -1.
+    void set_iteration_record(Event &ev, const TraceFileExtras &x) {
+      std::vector<int> seed_of(x.tracks.size(), -1);
+      if (!x.track_seed_idx.empty()) {
+        if (x.track_seed_idx.size() != x.tracks.size())
+          throw std::runtime_error("trace_file_set_event: " + std::to_string(x.track_seed_idx.size()) +
+                                   " seed indices for " + std::to_string(x.tracks.size()) + " tracks");
+        seed_of = x.track_seed_idx;
+      } else {
+        // A file without seed_idx: the seed with the track's label, which must be one seed (cmsRun labels each seed
+        // by its index in the input seed collection).
+        std::map<int, int> by_label;
+        for (int i = 0; i < (int)x.seeds.size(); ++i)
+          if (!by_label.emplace(x.seeds[i].label(), i).second)
+            by_label[x.seeds[i].label()] = -2;
+        for (int i = 0; i < (int)x.tracks.size(); ++i) {
+          auto it = by_label.find(x.tracks[i].label());
+          seed_of[i] = it == by_label.end() ? -1 : it->second;
+        }
+      }
+      for (int i = 0; i < (int)seed_of.size(); ++i)
+        if (seed_of[i] < 0 || seed_of[i] >= (int)x.seeds.size())
+          throw std::runtime_error("trace_file_set_event: track " + std::to_string(i) + " with label " +
+                                   std::to_string(x.tracks[i].label()) + " has no single seed");
+
+      ev.iterations_.clear();
+      IterationRecord &rec = ev.iterations_.emplace_back();
+      rec.seeds = x.seeds;
+      rec.finalTracks = x.tracks;
+      rec.finalSeedIdx = std::move(seed_of);
+      ev.currentIteration_ = 0;
+      ev.set_trace_iteration(0);
+
+      int n_stamped = 0;
+      for (TrCandMeta &m : ev.trCandMetas_)
+        if (m.iteration < 0) {
+          m.iteration = 0;
+          ++n_stamped;
+        }
+      for (TrCandStage &s : ev.trCandStages_)
+        if (s.iteration_idx < 0)
+          s.iteration_idx = 0;
+      if (n_stamped > 0)
+        printf("trace_file_set_event: event %d: %d metas without an iteration set to 0\n", ev.evtID(), n_stamped);
+    }
+
+    // trSeeds_, trSeedIdxByMeta_ and trMetaBySeed_ from the iteration records, as Event::build_trace_maps_etc()
+    // fills them, for an event without truth.
+    void set_seed_maps(Event &ev) {
+      ev.trSeeds_ = ev.allSeeds();
+      std::vector<int> seed_offset;
+      ev.trMetaBySeed_.clear();
+      int n = 0;
+      for (const auto &r : ev.iterations_) {
+        seed_offset.push_back(n);
+        n += r.seeds.size();
+        ev.trMetaBySeed_.emplace_back(r.seeds.size(), -1);
+      }
+      ev.trSeedIdxByMeta_.assign(ev.trCandMetas_.size(), -1);
+      for (int i = 0; i < (int)ev.trCandMetas_.size(); ++i) {
+        const TrCandMeta &c = ev.trCandMetas_[i];
+        if (c.iteration < 0 || c.iteration >= (int)ev.iterations_.size() || c.seed < 0 ||
+            c.seed >= (int)ev.iterations_[c.iteration].seeds.size())
+          continue;
+        ev.trSeedIdxByMeta_[i] = seed_offset[c.iteration] + c.seed;
+        ev.trMetaBySeed_[c.iteration][c.seed] = i;
+      }
+    }
+  }  // namespace
+
   void trace_file_set_event(Event &ev, TraceFileExtras &x, int n_layers) {
     ev.seedTracks_ = x.seeds;
-    ev.candidateTracks_ = x.tracks;
+    if (x.has_seeds)
+      set_iteration_record(ev, x);
     if (x.has_inputs)
       ev.beamSpot_ = x.inputs.beam_spot;
     if (!x.has_truth && !x.has_hits) {
-      ev.trSeeds_ = ev.seedTracks_;
       ev.build_trace_maps();
+      set_seed_maps(ev);
       return;
     }
 
@@ -1349,15 +1438,16 @@ namespace mkfit {
     }
 
     if (!x.has_truth) {
-      ev.trSeeds_ = ev.seedTracks_;
       ev.build_trace_maps();
+      set_seed_maps(ev);
       return;
     }
     ev.simTracks_ = x.truth.simTracks;
 
-    // As Shell::ProcessEventStd() leaves the Event.
+    // As Shell::ProcessEventStd() leaves the Event: the record's seeds are the current ones.
     ev.filterOutMislabeledHitsInSimTracks();
-    ev.setCurrentSeedTracks(ev.seedTracks_);
+    if (!ev.iterations_.empty())
+      ev.setCurrentSeedTracks(ev.iterations_.front().seeds);
     apply_trace_truth(ev, ev);
     ev.build_trace_maps_etc();
   }
@@ -1393,10 +1483,15 @@ namespace mkfit {
   }
 
   TraceFileExtras trace_file_extras_of(const Event &ev) {
+    if (ev.iterations_.size() != 1)
+      throw std::runtime_error("trace_file_extras_of: an event with " + std::to_string(ev.iterations_.size()) +
+                               " iteration records; a file's event holds one");
+    const IterationRecord &rec = ev.iterations_.front();
     TraceFileExtras x;
     x.has_seeds = x.has_tracks = true;
-    x.seeds = ev.trSeeds_;
-    x.tracks = ev.candidateTracks_;
+    x.seeds = rec.seeds;
+    x.tracks = rec.finalTracks;
+    x.track_seed_idx = rec.finalSeedIdx;
 
     // The inputs: every hit of the Event, its beam spot, Config::TrkInfo's md5; the standalone keeps no dead bins
     // per event.

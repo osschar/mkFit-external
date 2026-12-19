@@ -223,6 +223,9 @@ namespace mkfit {
     bool has_hit_origin = false;  // TruthHitOrigin entries with this key
     TrackVec seeds;           // after cleaning: TrCandMeta::seed indexes them
     TrackVec tracks;          // mkFit's output
+    // Each track's seed, an index into seeds (the Tracks column seed_idx, which the standalone's TraceFileWriter
+    // writes); empty when the file does not have it.
+    std::vector<int> track_seed_idx;
     TraceFileTruth truth;
     TraceFileInputs inputs;
     TraceFileHitOrigin hit_origin;
@@ -244,7 +247,9 @@ namespace mkfit {
     // Appends the store's records and an Events entry, and with extras the
     // seeds and tracks (has_seeds, has_tracks), the truth (has_truth), the
     // inputs (has_hits and has_inputs: Hits and Inputs) and the hit origin
-    // (has_hit_origin). The record counts come from the store, and pass is
+    // (has_hit_origin). Tracks gets the column seed_idx, each track's seed
+    // (track_seed_idx, -1 when empty), which CmsJuice's writer does not write.
+    // The record counts come from the store, and pass is
     // counted here per (run, lumi, event, module), as CMSSW's writer does, for
     // the records, the truth, the inputs and the hit origin apart; ev.n_rec and
     // ev.pass are ignored. Returns the records' pass.
@@ -317,22 +322,27 @@ namespace mkfit {
                                              const std::string &truth_source = "tp");
 
   // Gives a loaded Event what the file has beyond the records. Seeds go into
-  // seedTracks_ (the cleaned seeds: a file has no other) and become the current
-  // seeds; tracks into candidateTracks_. With inputs the Event gets their beam
+  // seedTracks_ (the cleaned seeds: a file has no other). With seeds the event
+  // is one iteration, with one record (Event::iterations_, index 0): the seeds,
+  // and the tracks as its final tracks, each with its seed (track_seed_idx, else
+  // the seed with the track's label; throws when that is not one seed). A meta
+  // loaded with iteration -1 (a file from before TrCandMeta::iteration) gets 0,
+  // and so does a stage with iteration_idx -1. With inputs the Event gets their beam
   // spot. With truth or hits, layerHits_ get one Hit per index of the layer:
   // with hits, the hits of Hits (position, covariance, packed data) and empty
   // Hits for the indices between them; without, empty Hits. With truth a hit's
   // mcHitID points at an entry of simHitsInfo_ with the hit's sim track (the
   // others at one shared entry with mcTrackID -1), simTracks_ get the sim
   // tracks, and the Event is then left as Shell::ProcessEventStd() leaves it:
-  // filterOutMislabeledHitsInSimTracks(), the current seeds,
+  // filterOutMislabeledHitsInSimTracks(), the record's seeds as the current seeds,
   // apply_trace_truth() with the Event as the source, build_trace_maps_etc().
   // With the source's SimHitStates, a hit with a chosen sim hit also has its own
   // entry of simHitsInfo_ (mcTrackID -1 when it has no sim track), and
   // simHitStates_ and simTrackStates_ get one entry per entry of simHitsInfo_
   // (invalid, zero momentum, for the shared entry and for hits without a state).
-  // Without truth: every hit points at the shared entry, trSeeds_ get the seeds
-  // and build_trace_maps() runs; the records stay as loaded. n_layers: the
+  // Without truth: every hit points at the shared entry, build_trace_maps() runs,
+  // and trSeeds_, trSeedIdxByMeta_ and trMetaBySeed_ are filled from the record
+  // as build_trace_maps_etc() fills them; the records stay as loaded. n_layers: the
   // tracker's (Config::TrkInfo, which also says which layers are pixel ones).
   void trace_file_set_event(Event &ev, TraceFileExtras &extras, int n_layers);
 
@@ -350,8 +360,9 @@ namespace mkfit {
   long long trace_file_apply_hit_origin_rule(TraceFileExtras &x, int rule);
 
   // The extras of a standalone Event for TraceFileWriter, after the traced
-  // search (Shell::ProcessEventStd()): its trace seeds (trSeeds_), its
-  // candidateTracks_, its truth and its inputs. TruthSeeds gets the input seeds
+  // search (Shell::ProcessEventStd()), which leaves one iteration record (throws
+  // for another number of records): the record's seeds, its final tracks with their seeds
+  // (track_seed_idx), the truth and the inputs. TruthSeeds gets the input seeds
   // (seedTracks_) with their labels as sim, as the sample gives a seed its sim
   // track (writeMemoryFile); best_sim stays -1. Hits get layerHits_ (idx the
   // position in the layer, detid from Config::TrkInfo's module, charge_raw the

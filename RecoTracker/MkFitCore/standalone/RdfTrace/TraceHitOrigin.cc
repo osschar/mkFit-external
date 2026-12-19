@@ -84,28 +84,19 @@ namespace mkfit {
       }
     }
 
-    // The reco-to-sim association of each output track under the Event's truth, as AnRun does it
-    // (an_sim_assoc_counts(): the seed found by label, its hits left out unless MTV-like).
+    // The reco-to-sim association of each output track (the iteration records' final tracks, in record order) under
+    // the Event's truth, as AnRun does it (an_sim_assoc_counts(): the track's own seed, its hits left out unless
+    // MTV-like).
     std::vector<int> track_sims(const Event &ev) {
       std::vector<int> out;
-      const TrackVec *seeds = nullptr;
-      try {
-        seeds = &ev.currentSeedTracks();
-      } catch (...) {
-        seeds = nullptr;
-      }
-      std::map<int, int> seed_by_label;
-      if (seeds)
-        for (int i = 0; i < (int)seeds->size(); ++i)
-          seed_by_label.emplace((*seeds)[i].label(), i);
-      for (const Track &c : ev.candidateTracks_) {
-        TrackExtra extra(c.label());
-        auto si = seed_by_label.find(c.label());
-        if (seeds && si != seed_by_label.end())
-          extra.findMatchingSeedHits(c, (*seeds)[si->second], ev.layerHits_);
-        extra.setMCTrackIDInfo(c, ev.layerHits_, ev.simHitsInfo_, ev.simTracks_, false, false);
-        out.push_back(extra.mcTrackID());
-      }
+      for (const IterationRecord &r : ev.iterations_)
+        for (int i = 0; i < (int)r.finalTracks.size(); ++i) {
+          const Track &c = r.finalTracks[i];
+          TrackExtra extra(c.label());
+          extra.findMatchingSeedHits(c, r.seeds[r.finalSeedIdx[i]], ev.layerHits_);
+          extra.setMCTrackIDInfo(c, ev.layerHits_, ev.simHitsInfo_, ev.simTracks_, false, false);
+          out.push_back(extra.mcTrackID());
+        }
       return out;
     }
 
@@ -128,6 +119,7 @@ namespace mkfit {
     Config::cmsSelMinLayers = mtv ? 0 : save_min_lay;
     TraceTrackSimSummary u;
     u.track_sim = track_sims(ev);
+    const TrackVec tracks = ev.allFinalTracks();
     Config::mtvLikeValidation = save_mtv;
     Config::nMinFoundHits = save_min_hits;
     Config::cmsSelMinLayers = save_min_lay;
@@ -138,7 +130,7 @@ namespace mkfit {
     u.n_trk = ts.size();
     u.n_assoc.assign(ev.simTracks_.size(), 0);
     for (std::size_t i = 0; i < ts.size(); ++i) {
-      const Track &t = ev.candidateTracks_[i];
+      const Track &t = tracks[i];
       const bool sel = t.pT() > 0.9f && std::abs(t.momEta()) < 2.5f;
       const bool fake = mtv ? (ts[i] == -1 || (ts[i] <= -5 && ts[i] >= -9)) : ts[i] < 0;
       u.n_fake += fake;
@@ -454,9 +446,10 @@ namespace mkfit {
 
       // The output tracks' hits on the classes; a hit "of the track's sim" when its label (loaded truth) is the
       // track's sim track by the default rule.
+      const TrackVec tracks = ev.allFinalTracks();
       Counts hits_all, hits_own_sim;
-      for (std::size_t i = 0; i < ev.candidateTracks_.size(); ++i) {
-        const Track &t = ev.candidateTracks_[i];
+      for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const Track &t = tracks[i];
         for (int h = 0; h < t.nTotalHits(); ++h) {
           const int lyr = t.getHitLyr(h), idx = t.getHitIdx(h);
           if (lyr < 0 || idx < 0)
@@ -474,8 +467,8 @@ namespace mkfit {
       // One line per output track, for comparing two rules.
       fprintf(f, "\n=== 5b. per output track: idx label n_found code(default) code(MTV-like) hits_secondary "
               "(TrackExtra::mcTrackID(): the sim track, or a negative code)\n");
-      for (std::size_t i = 0; i < ev.candidateTracks_.size(); ++i) {
-        const Track &t = ev.candidateTracks_[i];
+      for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const Track &t = tracks[i];
         int n_sec = 0;
         for (int h = 0; h < t.nTotalHits(); ++h) {
           const int lyr = t.getHitLyr(h), idx = t.getHitIdx(h);

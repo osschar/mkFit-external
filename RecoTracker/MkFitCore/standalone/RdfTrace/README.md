@@ -126,7 +126,9 @@ sample's event of the same physics event (`TraceTruthCompare.{h,cc}`).
   `TraceStore` per row with that event's records and checks every record's key
   and the counts. `trace_file_load_extras()` reads the tracks and the truth.
   `TraceFileWriter` writes the same layout from the standalone
-  (`trace_file_extras_of()` gives a standalone `Event`'s tracks and truth).
+  (`trace_file_extras_of()` gives a standalone `Event`'s tracks and truth),
+  with one more column in `Tracks`, `seed_idx`, each track's seed: the
+  standalone's seed labels are sim tracks, not unique.
 - `s.TraceReadFile()` makes an `Event` per row (evtID 1, 2, ... in file order;
   the keys go to the log), writes the digest of the loaded records with
   `digest_fname` (MKFITTRACE lines, the format of CMSSW's `mkFitTraceDigest`, so
@@ -135,11 +137,15 @@ sample's event of the same physics event (`TraceTruthCompare.{h,cc}`).
   `RunSimTrackEfficiency()` and the two stage-2 checks. With truth, the
   `Event`'s `layerHits_` (one `Hit` per index of a layer, no position, its
   `mcHitID` pointing at its truth), `simHitsInfo_`, `simTracks_`, `seedTracks_`
-  (the cleaned seeds) and `candidateTracks_` are set, the records get their
+  (the cleaned seeds) and one iteration record (`Event::iterations_`, index 0:
+  the cleaned seeds, the output tracks as its final tracks, each with its seed
+  by `seed_idx` or by label) are set, the records get their
   truth through MkFitCore's `apply_trace_truth()`, and `build_trace_maps_etc()`
   runs, as after `Shell::ProcessEventStd()`; `digest_truth_fname` gets the
-  digest after that. Without truth only the index maps are built and the
-  records stay as loaded. In cmsRun a layer's hit index is the cluster's index
+  digest after that. Without truth only the index maps and the seed maps
+  (`trSeeds_`, `trSeedIdxByMeta_`, `trMetaBySeed_`) are built and the records
+  stay as loaded. Metas loaded with `iteration` -1 (files from before the
+  field) get 0. In cmsRun a layer's hit index is the cluster's index
   in its whole cluster collection, so the layers of the one PU200 event hold
   5.15 million `Hit`s in all for 344 thousand hits (about 250 MB).
 - Build: the records are read through `libMkFitRootDataFormats`'s
